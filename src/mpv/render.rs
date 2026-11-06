@@ -158,7 +158,7 @@ impl MpvRenderContext {
             internal_format: 0,
         };
 
-        let mut flip_y: i32 = 0;
+        let mut flip_y: i32 = 1;
 
         let mut params = [
             mpv_render_param {
