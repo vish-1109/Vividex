@@ -139,6 +139,16 @@ impl VividexApp {
             }
         }
 
+        // T: Cycle Tone-Mapping Curve (Mobius -> Hable -> Reinhard -> BT.2446a)
+        if ctx.input(|i| i.key_pressed(Key::T)) {
+            let _ = self.client.command(&["script-binding", "vividex_menu/cycle-tone-mapping"]);
+        }
+
+        // C: Cycle Headphone Spatial Crossfeed (Off -> Bauer Default -> Chu Moy -> Jan Meier)
+        if ctx.input(|i| i.key_pressed(Key::C)) {
+            let _ = self.client.command(&["script-binding", "vividex_menu/cycle-crossfeed"]);
+        }
+
         // F or F11: Fullscreen toggle
         if ctx.input(|i| i.key_pressed(Key::F11) || i.key_pressed(Key::F)) {
             self.toggle_fullscreen(ctx);

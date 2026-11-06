@@ -50,7 +50,7 @@ impl MpvClient {
         client.set_option("input-default-bindings", "yes")?;
         client.set_option(
             "script-opts",
-            "osc-layout=bottombar,osc-seekbarstyle=bar,osc-deadzonesize=0,osc-minmousemove=1,osc-windowcontrols=yes,osc-windowcontrols_title=${media-title},osc-boxalpha=80,osc-hidetimeout=1000,osc-fadeduration=250",
+            "osc-layout=bottombar,osc-seekbarstyle=bar,osc-deadzonesize=0,osc-minmousemove=1,osc-windowcontrols=yes,osc-windowcontrols_title=${media-title},osc-boxalpha=80,osc-hidetimeout=1000,osc-fadeduration=250,osc-menu_mbtn_left_command=script-binding vividex_menu/menu; script-message-to osc osc-hide",
         )?;
 
         // Ultra-performance Haswell optimizations (Core i5-4670, HD 4600, 19GB RAM)
@@ -71,9 +71,36 @@ impl MpvClient {
         let _ = std::fs::remove_file("/tmp/vividex_mpv.sock");
         let _ = client.set_option("input-ipc-server", "/tmp/vividex_mpv.sock");
 
+        // Deploy Vividex custom menu script containing Tone-Mapping, Headphone Crossfeed, and Dolby Vision tools
+        let script_content = include_str!("../../scripts/vividex_menu.lua");
+        let script_path = if let Ok(dir) = std::env::current_dir() {
+            let p = dir.join("scripts/vividex_menu.lua");
+            if p.exists() {
+                Some(p)
+            } else {
+                let target_dir = dir.join("scripts");
+                let _ = std::fs::create_dir_all(&target_dir);
+                let target = target_dir.join("vividex_menu.lua");
+                let _ = std::fs::write(&target, script_content);
+                Some(target)
+            }
+        } else if let Ok(exe) = std::env::current_exe() {
+            let p = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(|p| p.join("scripts/vividex_menu.lua"));
+            p.filter(|p| p.exists())
+        } else {
+            None
+        };
+
         let res = unsafe { mpv_initialize(handle) };
         if res < 0 {
             return Err(format!("Failed to initialize mpv (code {})", res));
+        }
+
+        // Load Vividex custom menu script containing Tone-Mapping, Headphone Crossfeed, and Dolby Vision tools
+        if let Some(ref p) = script_path {
+            if let Some(path_str) = p.to_str() {
+                let _ = client.command(&["load-script", path_str]);
+            }
         }
 
         // Unbind mpv's internal double-click binding so that Vividex window management
