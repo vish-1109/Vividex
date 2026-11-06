@@ -264,47 +264,112 @@ impl VividexApp {
             if ui.add(btn).clicked() {
                 self.open_file_dialog();
             }
+        });
 
-            ui.add_space(18.0);
+        // 2. Mathematically pixel-perfect centered shortcut chips
+        let chips = [
+            ("O", "Open"),
+            ("Space", "Pause"),
+            ("F", "Fullscreen"),
+            ("I", "Stats"),
+        ];
 
-            // Perfectly centered shortcut chips
-            ui.horizontal(|ui| {
-                let avail = ui.available_width();
-                let content_w = 316.0;
-                if avail > content_w {
-                    ui.add_space((avail - content_w) / 2.0);
-                }
-                Self::render_key_chip(ui, "O", "Open");
-                ui.label(egui::RichText::new("•").color(Color32::from_rgb(71, 85, 105)));
-                Self::render_key_chip(ui, "Space", "Pause");
-                ui.label(egui::RichText::new("•").color(Color32::from_rgb(71, 85, 105)));
-                Self::render_key_chip(ui, "F", "Fullscreen");
-                ui.label(egui::RichText::new("•").color(Color32::from_rgb(71, 85, 105)));
-                Self::render_key_chip(ui, "I", "Stats");
+        let font_badge = egui::FontId::proportional(10.5);
+        let font_label = egui::FontId::proportional(11.0);
+        let color_key = Color32::from_rgb(226, 232, 240);
+        let color_label = Color32::from_rgb(148, 163, 184);
+        let color_bullet = Color32::from_rgb(71, 85, 105);
+
+        let painter = ui.painter();
+
+        struct ChipLayout<'a> {
+            key: &'a str,
+            label: &'a str,
+            badge_w: f32,
+            total_w: f32,
+        }
+
+        let mut chip_layouts = Vec::new();
+        let mut total_row_w = 0.0;
+        let bullet_spacing = 8.0;
+        let bullet_w = painter
+            .layout_no_wrap("•".to_string(), font_label.clone(), color_bullet)
+            .size()
+            .x;
+
+        for (i, (key, label)) in chips.iter().enumerate() {
+            let key_w = painter
+                .layout_no_wrap(key.to_string(), font_badge.clone(), color_key)
+                .size()
+                .x;
+            let badge_w = key_w + 12.0; // 6px left and right padding
+            let label_w = painter
+                .layout_no_wrap(label.to_string(), font_label.clone(), color_label)
+                .size()
+                .x;
+            let total_w = badge_w + 5.0 + label_w; // 5px between badge and text
+
+            chip_layouts.push(ChipLayout {
+                key,
+                label,
+                badge_w,
+                total_w,
             });
-        });
-    }
 
-    fn render_key_chip(ui: &mut egui::Ui, key: &str, label: &str) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let badge_btn = egui::Button::new(
-                egui::RichText::new(key)
-                    .size(10.0)
-                    .strong()
-                    .color(Color32::from_rgb(226, 232, 240)),
-            )
-            .fill(Color32::from_rgb(28, 34, 48))
-            .stroke(Stroke::new(1.0, Color32::from_rgb(51, 65, 85)))
-            .rounding(egui::Rounding::same(4.0));
+            total_row_w += total_w;
+            if i < chips.len() - 1 {
+                total_row_w += bullet_spacing * 2.0 + bullet_w;
+            }
+        }
 
-            let _ = ui.add(badge_btn);
-            ui.label(
-                egui::RichText::new(label)
-                    .size(11.0)
-                    .color(Color32::from_rgb(148, 163, 184)),
+        // Exact subpixel center calculation: card_center - (total_width / 2)
+        let row_y = card_rect.max.y - 34.0;
+        let mut cursor_x = center.x - (total_row_w / 2.0);
+
+        for (i, chip) in chip_layouts.iter().enumerate() {
+            // Badge background & subtle outline
+            let badge_rect = Rect::from_min_size(
+                Pos2::new(cursor_x, row_y - 8.0),
+                Vec2::new(chip.badge_w, 17.0),
             );
-        });
+            painter.rect_filled(badge_rect, 4.0, Color32::from_rgb(28, 34, 48));
+            painter.rect_stroke(badge_rect, 4.0, Stroke::new(1.0, Color32::from_rgb(51, 65, 85)));
+
+            // Key text
+            painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                chip.key,
+                font_badge.clone(),
+                color_key,
+            );
+
+            // Label text
+            let label_pos = Pos2::new(cursor_x + chip.badge_w + 5.0, row_y + 0.5);
+            painter.text(
+                label_pos,
+                egui::Align2::LEFT_CENTER,
+                chip.label,
+                font_label.clone(),
+                color_label,
+            );
+
+            cursor_x += chip.total_w;
+
+            // Bullet separator
+            if i < chip_layouts.len() - 1 {
+                cursor_x += bullet_spacing;
+                let bullet_pos = Pos2::new(cursor_x + bullet_w / 2.0, row_y + 0.5);
+                painter.text(
+                    bullet_pos,
+                    egui::Align2::CENTER_CENTER,
+                    "•",
+                    font_label.clone(),
+                    color_bullet,
+                );
+                cursor_x += bullet_w + bullet_spacing;
+            }
+        }
     }
 }
 
