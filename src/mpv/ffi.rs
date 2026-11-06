@@ -92,6 +92,7 @@ pub struct mpv_opengl_fbo {
 }
 
 pub type mpv_render_update_fn = unsafe extern "C" fn(cb_ctx: *mut c_void);
+pub const MPV_RENDER_UPDATE_FRAME: u64 = 1 << 0;
 
 extern "C" {
     pub fn mpv_create() -> *mut mpv_handle;
@@ -137,6 +138,7 @@ extern "C" {
         callback: Option<mpv_render_update_fn>,
         cb_ctx: *mut c_void,
     );
+    pub fn mpv_render_context_update(ctx: *mut mpv_render_context) -> u64;
     pub fn mpv_render_context_render(
         ctx: *mut mpv_render_context,
         params: *mut mpv_render_param,

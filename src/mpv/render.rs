@@ -143,12 +143,19 @@ impl MpvRenderContext {
     }
 
     /// Renders the video frame into the bound OpenGL framebuffer.
+    /// Returns true if a new frame was actually presented and should be swapped.
     ///
     /// # Safety
     /// Must be called with the OpenGL context current and appropriate viewport configured.
-    pub unsafe fn render(&self, fbo: i32, width: i32, height: i32) {
+    pub unsafe fn render(&self, fbo: i32, width: i32, height: i32) -> bool {
         if self.render_ctx.is_null() {
-            return;
+            return false;
+        }
+
+        // Check if mpv has a new frame ready
+        let flags = mpv_render_context_update(self.render_ctx);
+        if (flags & MPV_RENDER_UPDATE_FRAME) == 0 {
+            return false;
         }
 
         let mut gl_fbo = mpv_opengl_fbo {
@@ -176,6 +183,7 @@ impl MpvRenderContext {
         ];
 
         mpv_render_context_render(self.render_ctx, params.as_mut_ptr());
+        true
     }
 
     /// Informs mpv that the rendered frame has been swapped to the display.

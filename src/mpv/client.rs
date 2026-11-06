@@ -36,10 +36,17 @@ impl MpvClient {
         client.set_option("dither", "fruit")?;
         client.set_option("tone-mapping", "mobius")?;
         client.set_option("hdr-compute-peak", "no")?;
-        client.set_option("vd-lavc-threads", "0")?; // Auto thread allocation
         client.set_option("framedrop", "vo")?;
         client.set_option("audio-client-name", "Vividex")?;
         client.set_option("sub-auto", "fuzzy")?;
+
+        // Multi-core CPU & RAM caching optimizations for Haswell (Core i5-4670, 19GB RAM)
+        client.set_option("vd-lavc-threads", "4")?; // Explicitly engage all 4 Haswell physical cores
+        client.set_option("vd-lavc-dr", "yes")?;    // Direct rendering (zero-copy decoder buffers)
+        client.set_option("vd-lavc-fast", "yes")?;  // SIMD AVX2 acceleration in libavcodec
+        client.set_option("demuxer-max-bytes", "512M")?; // 512MB RAM read-ahead buffer
+        client.set_option("demuxer-readahead-secs", "20")?; // Pre-buffer 20 seconds ahead
+        client.set_option("demuxer-max-back-bytes", "100M")?; // Instant back-seeking cache
 
         // Enable IPC socket for test harness and automation
         let _ = std::fs::remove_file("/tmp/vividex_mpv.sock");
