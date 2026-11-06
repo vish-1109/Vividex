@@ -1,5 +1,6 @@
 //! Top-level Vividex application implementing the pure minimal mpv-native UI.
 
+use crate::mpv::ffi::MPV_EVENT_SHUTDOWN;
 use crate::mpv::{MpvClient, MpvRenderContext};
 use crate::ui::theme::GraphiteTheme;
 use eframe::egui::{self, Color32, Key, Rect, Sense, Stroke, Vec2};
@@ -14,6 +15,7 @@ pub struct VividexApp {
     current_file: Option<PathBuf>,
     pending_file: Option<PathBuf>,
     fullscreen: bool,
+    maximized: bool,
     last_title: String,
     last_mouse_pos: Option<(i32, i32)>,
 }
@@ -29,6 +31,7 @@ impl VividexApp {
             current_file: None,
             pending_file: initial_file,
             fullscreen: false,
+            maximized: false,
             last_title: "Vividex".to_string(),
             last_mouse_pos: None,
         })
@@ -167,8 +170,27 @@ impl eframe::App for VividexApp {
         // Handle mpv keyboard shortcuts
         self.handle_keyboard_shortcuts(ctx);
 
-        // Poll mpv internal events
-        let _ = self.client.poll_events();
+        // Poll mpv internal events (handle shutdown when quit or close button clicked)
+        let events = self.client.poll_events();
+        for event in events {
+            if event == MPV_EVENT_SHUTDOWN {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
+
+        // Sync minimize state from mpv window controls
+        if self.client.get_property_bool("window-minimized") {
+            let _ = self.client.set_property_bool("window-minimized", false);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+
+        // Sync maximize state from mpv window controls
+        let mpv_max = self.client.get_property_bool("window-maximized");
+        if mpv_max != self.maximized {
+            self.maximized = mpv_max;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.maximized));
+        }
 
         // Bidirectional sync between mpv (e.g. clicked OSC fullscreen button) and eframe window
         let mpv_fs = self.client.get_property_bool("fullscreen");
@@ -227,10 +249,11 @@ impl eframe::App for VividexApp {
 
         if target_title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(target_title.clone()));
+            let _ = self.client.set_property_string("title", &target_title);
             self.last_title = target_title;
         }
 
-        // Pure edge-to-edge CentralPanel (no top panel, no bottom panel)
+        // Pure edge-to-edge CentralPanel (no OS title bar, no border)
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(Color32::BLACK).inner_margin(0.0))
             .show(ctx, |ui| {
@@ -239,13 +262,58 @@ impl eframe::App for VividexApp {
 
                 let ppp = ctx.pixels_per_point();
 
-                // Forward mouse position to mpv OSC only on movement
+                // Mouse interaction & edge resizing / dragging for borderless window
                 if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
                     let px_x = ((pos.x - rect.min.x) * ppp).round() as i32;
                     let px_y = ((pos.y - rect.min.y) * ppp).round() as i32;
+
+                    // Forward mouse position to mpv OSC only on movement
                     if self.last_mouse_pos != Some((px_x, px_y)) {
                         self.last_mouse_pos = Some((px_x, px_y));
                         let _ = self.client.command(&["mouse", &px_x.to_string(), &px_y.to_string()]);
+                    }
+
+                    // 1. Edge resizing when borderless (not fullscreen and not maximized)
+                    if !self.fullscreen && !self.maximized {
+                        let edge_m = 6.0;
+                        let on_l = pos.x < rect.min.x + edge_m;
+                        let on_r = pos.x > rect.max.x - edge_m;
+                        let on_t = pos.y < rect.min.y + edge_m;
+                        let on_b = pos.y > rect.max.y - edge_m;
+
+                        let resize_dir = match (on_l, on_r, on_t, on_b) {
+                            (true, false, true, false) => Some((egui::ResizeDirection::NorthWest, egui::CursorIcon::ResizeNorthWest)),
+                            (false, true, true, false) => Some((egui::ResizeDirection::NorthEast, egui::CursorIcon::ResizeNorthEast)),
+                            (true, false, false, true) => Some((egui::ResizeDirection::SouthWest, egui::CursorIcon::ResizeSouthWest)),
+                            (false, true, false, true) => Some((egui::ResizeDirection::SouthEast, egui::CursorIcon::ResizeSouthEast)),
+                            (true, false, false, false) => Some((egui::ResizeDirection::West, egui::CursorIcon::ResizeWest)),
+                            (false, true, false, false) => Some((egui::ResizeDirection::East, egui::CursorIcon::ResizeEast)),
+                            (false, false, true, false) => Some((egui::ResizeDirection::North, egui::CursorIcon::ResizeNorth)),
+                            (false, false, false, true) => Some((egui::ResizeDirection::South, egui::CursorIcon::ResizeSouth)),
+                            _ => None,
+                        };
+
+                        if let Some((dir, cursor)) = resize_dir {
+                            ctx.set_cursor_icon(cursor);
+                            if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)) {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+                            }
+                        }
+                    }
+
+                    // 2. Drag window by the top integrated title bar
+                    // Top bar is height 32. Right side has _ [] X (width ~90).
+                    if pos.y < rect.min.y + 32.0 && pos.x < rect.max.x - 90.0 {
+                        if response.double_clicked() {
+                            self.maximized = !self.maximized;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.maximized));
+                            let _ = self.client.set_property_bool("window-maximized", self.maximized);
+                        } else if ctx.input(|i| i.pointer.is_decidedly_dragging() && i.pointer.primary_down()) {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        }
+                    } else if pos.y >= rect.min.y + 32.0 && response.double_clicked() {
+                        // Double click on video toggles fullscreen
+                        self.toggle_fullscreen(ctx);
                     }
                 } else if self.last_mouse_pos.is_some() {
                     self.last_mouse_pos = None;
@@ -280,11 +348,6 @@ impl eframe::App for VividexApp {
                     let _ = self.client.command(&["keypress", "WHEEL_UP"]);
                 } else if scroll_y < -4.0 {
                     let _ = self.client.command(&["keypress", "WHEEL_DOWN"]);
-                }
-
-                // Double click toggles fullscreen
-                if response.double_clicked() {
-                    self.toggle_fullscreen(ctx);
                 }
 
                 // If mouse is moving or buttons are pressed, request repaint for smooth OSC animation

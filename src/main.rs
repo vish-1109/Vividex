@@ -32,7 +32,8 @@ fn main() -> eframe::Result<()> {
         .with_title("Vividex")
         .with_inner_size([1280.0, 720.0])
         .with_min_inner_size([480.0, 320.0])
-        .with_decorations(true);
+        .with_decorations(false)
+        .with_resizable(true);
 
     let native_options = eframe::NativeOptions {
         // Enforce the Glow OpenGL renderer (wgpu is disabled)
