@@ -194,44 +194,30 @@ impl VividexApp {
             return;
         }
 
-        // Ambient radial glow behind card
-        ui.painter().circle_filled(
-            center,
-            180.0,
-            Color32::from_rgba_unmultiplied(59, 130, 246, 14),
-        );
-        ui.painter().circle_filled(
-            center,
-            110.0,
-            Color32::from_rgba_unmultiplied(99, 102, 241, 18),
-        );
-
-        // Glassmorphic Hero Card
-        let card_size = Vec2::new(440.0, 260.0);
+        // Clean Glassmorphic Hero Card (no distracting background circle)
+        let card_size = Vec2::new(450.0, 265.0);
         let card_rect = Rect::from_center_size(center, card_size);
 
-        // Background & subtle border
+        // Card background & subtle border
         ui.painter().rect_filled(
             card_rect,
-            18.0,
-            Color32::from_rgba_unmultiplied(14, 17, 26, 240),
+            16.0,
+            Color32::from_rgba_unmultiplied(14, 17, 26, 245),
         );
         ui.painter().rect_stroke(
             card_rect,
-            18.0,
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(59, 130, 246, 50)),
+            16.0,
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(59, 130, 246, 60)),
         );
 
         let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(card_rect));
         child_ui.vertical_centered(|ui| {
-            ui.add_space(20.0);
-
-            // Modern emblem squircle
+            // Emblem squircle at top
             let icon_rect = Rect::from_center_size(
-                Pos2::new(center.x, card_rect.min.y + 44.0),
+                Pos2::new(center.x, card_rect.min.y + 42.0),
                 Vec2::new(44.0, 44.0),
             );
-            ui.painter().rect_filled(icon_rect, 12.0, Color32::from_rgb(22, 28, 44));
+            ui.painter().rect_filled(icon_rect, 12.0, Color32::from_rgb(20, 26, 40));
             ui.painter().rect_stroke(
                 icon_rect,
                 12.0,
@@ -241,11 +227,12 @@ impl VividexApp {
                 icon_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "▶",
-                egui::FontId::proportional(18.0),
+                egui::FontId::proportional(19.0),
                 Color32::from_rgb(56, 189, 248),
             );
 
-            ui.add_space(46.0);
+            // Generous vertical gap between logo and VIVIDEX text
+            ui.add_space(76.0);
 
             // App branding
             ui.label(
@@ -254,13 +241,13 @@ impl VividexApp {
                     .strong()
                     .color(Color32::from_rgb(248, 250, 252)),
             );
-            ui.add_space(2.0);
+            ui.add_space(4.0);
             ui.label(
-                egui::RichText::new("Hardware-Accelerated 4K HDR Player")
+                egui::RichText::new("Hardware-Accelerated Player")
                     .size(12.0)
                     .color(Color32::from_rgb(148, 163, 184)),
             );
-            ui.add_space(16.0);
+            ui.add_space(18.0);
 
             // Sleek CTA Button
             let btn = egui::Button::new(
@@ -278,11 +265,15 @@ impl VividexApp {
                 self.open_file_dialog();
             }
 
-            ui.add_space(16.0);
+            ui.add_space(18.0);
 
-            // Shortcut chip hints
+            // Perfectly centered shortcut chips
             ui.horizontal(|ui| {
-                ui.add_space(28.0);
+                let avail = ui.available_width();
+                let content_w = 316.0;
+                if avail > content_w {
+                    ui.add_space((avail - content_w) / 2.0);
+                }
                 Self::render_key_chip(ui, "O", "Open");
                 ui.label(egui::RichText::new("•").color(Color32::from_rgb(71, 85, 105)));
                 Self::render_key_chip(ui, "Space", "Pause");
@@ -295,22 +286,25 @@ impl VividexApp {
     }
 
     fn render_key_chip(ui: &mut egui::Ui, key: &str, label: &str) {
-        let badge_btn = egui::Button::new(
-            egui::RichText::new(key)
-                .size(10.0)
-                .strong()
-                .color(Color32::from_rgb(226, 232, 240)),
-        )
-        .fill(Color32::from_rgb(30, 36, 52))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(51, 65, 85)))
-        .rounding(egui::Rounding::same(4.0));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let badge_btn = egui::Button::new(
+                egui::RichText::new(key)
+                    .size(10.0)
+                    .strong()
+                    .color(Color32::from_rgb(226, 232, 240)),
+            )
+            .fill(Color32::from_rgb(28, 34, 48))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(51, 65, 85)))
+            .rounding(egui::Rounding::same(4.0));
 
-        let _ = ui.add(badge_btn);
-        ui.label(
-            egui::RichText::new(label)
-                .size(11.0)
-                .color(Color32::from_rgb(148, 163, 184)),
-        );
+            let _ = ui.add(badge_btn);
+            ui.label(
+                egui::RichText::new(label)
+                    .size(11.0)
+                    .color(Color32::from_rgb(148, 163, 184)),
+            );
+        });
     }
 }
 
