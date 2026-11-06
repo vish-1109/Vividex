@@ -1,4 +1,4 @@
-//! Top-level Vividex application implementing the eframe::App lifecycle.
+//! Top-level Vividex application implementing the pure minimal mpv-native UI.
 
 use crate::mpv::{MpvClient, MpvRenderContext};
 use crate::ui::theme::GraphiteTheme;
@@ -6,18 +6,15 @@ use eframe::egui::{self, Color32, Key, Rect, Sense, Stroke, Vec2};
 use glow::HasContext;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::Duration;
 
 pub struct VividexApp {
     client: Arc<MpvClient>,
     render_ctx: Arc<Mutex<Option<MpvRenderContext>>>,
     current_file: Option<PathBuf>,
     pending_file: Option<PathBuf>,
-    is_seeking: bool,
-    seek_target: f64,
-    last_mouse_move: Instant,
     fullscreen: bool,
-    error_message: Option<String>,
+    last_title: String,
 }
 
 impl VividexApp {
@@ -30,17 +27,14 @@ impl VividexApp {
             render_ctx,
             current_file: None,
             pending_file: initial_file,
-            is_seeking: false,
-            seek_target: 0.0,
-            last_mouse_move: Instant::now(),
             fullscreen: false,
-            error_message: None,
+            last_title: "Vividex".to_string(),
         })
     }
 
     pub fn open_file_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Video Files", &["mkv", "mp4", "webm", "avi", "mov", "ts", "m4v"])
+            .add_filter("Video Files", &["mkv", "mp4", "webm", "avi", "mov", "ts", "m4v", "flv", "wmv"])
             .add_filter("All Files", &["*"])
             .pick_file()
         {
@@ -51,23 +45,10 @@ impl VividexApp {
     pub fn load_media(&mut self, path: PathBuf) {
         if let Some(path_str) = path.to_str() {
             if let Err(e) = self.client.load_file(path_str) {
-                self.error_message = Some(format!("Failed to load file: {}", e));
+                eprintln!("[Vividex] Failed to load file '{}': {}", path_str, e);
             } else {
                 self.current_file = Some(path);
-                self.error_message = None;
             }
-        }
-    }
-
-    fn format_timestamp(seconds: f64) -> String {
-        let total_secs = seconds.max(0.0) as u64;
-        let hours = total_secs / 3600;
-        let mins = (total_secs % 3600) / 60;
-        let secs = total_secs % 60;
-        if hours > 0 {
-            format!("{:02}:{:02}:{:02}", hours, mins, secs)
-        } else {
-            format!("{:02}:{:02}", mins, secs)
         }
     }
 
@@ -77,30 +58,80 @@ impl VividexApp {
             self.client.toggle_pause();
         }
 
-        // Left / Right: Seek -5s / +5s (or -30s / +30s with Shift)
+        // Left / Right arrow: Seek -5s / +5s (or -30s / +30s with Shift)
         if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
-            let delta = if ctx.input(|i| i.modifiers.shift) { -30.0 } else { -5.0 };
-            self.client.seek(delta, false);
+            if ctx.input(|i| i.modifiers.shift) {
+                let _ = self.client.command(&["keypress", "Shift+LEFT"]);
+            } else {
+                let _ = self.client.command(&["keypress", "LEFT"]);
+            }
         }
         if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
-            let delta = if ctx.input(|i| i.modifiers.shift) { 30.0 } else { 5.0 };
-            self.client.seek(delta, false);
+            if ctx.input(|i| i.modifiers.shift) {
+                let _ = self.client.command(&["keypress", "Shift+RIGHT"]);
+            } else {
+                let _ = self.client.command(&["keypress", "RIGHT"]);
+            }
         }
 
-        // Up / Down: Volume +5% / -5%
+        // Up / Down arrow: Seek -60s / +60s
         if ctx.input(|i| i.key_pressed(Key::ArrowUp)) {
-            let current = self.client.get_volume();
-            self.client.set_volume(current + 5.0);
+            let _ = self.client.command(&["keypress", "UP"]);
         }
         if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
-            let current = self.client.get_volume();
-            self.client.set_volume(current - 5.0);
+            let _ = self.client.command(&["keypress", "DOWN"]);
+        }
+
+        // 9 / 0: Volume down / up
+        if ctx.input(|i| i.key_pressed(Key::Num9)) {
+            let _ = self.client.command(&["keypress", "9"]);
+        }
+        if ctx.input(|i| i.key_pressed(Key::Num0)) {
+            let _ = self.client.command(&["keypress", "0"]);
         }
 
         // M: Mute toggle
         if ctx.input(|i| i.key_pressed(Key::M)) {
-            let muted = self.client.get_mute();
-            self.client.set_mute(!muted);
+            let _ = self.client.command(&["keypress", "m"]);
+        }
+
+        // [ / ]: Playback speed decrease / increase
+        if ctx.input(|i| i.key_pressed(Key::OpenBracket)) {
+            let _ = self.client.command(&["keypress", "["]);
+        }
+        if ctx.input(|i| i.key_pressed(Key::CloseBracket)) {
+            let _ = self.client.command(&["keypress", "]"]);
+        }
+        if ctx.input(|i| i.key_pressed(Key::Backspace)) {
+            let _ = self.client.command(&["keypress", "BS"]);
+        }
+
+        // V: Cycle subtitle visibility
+        if ctx.input(|i| i.key_pressed(Key::V)) {
+            let _ = self.client.command(&["keypress", "v"]);
+        }
+
+        // J: Cycle subtitle tracks
+        if ctx.input(|i| i.key_pressed(Key::J)) {
+            if ctx.input(|i| i.modifiers.shift) {
+                let _ = self.client.command(&["keypress", "Shift+J"]);
+            } else {
+                let _ = self.client.command(&["keypress", "j"]);
+            }
+        }
+
+        // B: Cycle audio tracks
+        if ctx.input(|i| i.key_pressed(Key::B)) {
+            let _ = self.client.command(&["keypress", "#"]);
+        }
+
+        // I: Toggle mpv stats overlay
+        if ctx.input(|i| i.key_pressed(Key::I)) {
+            if ctx.input(|i| i.modifiers.shift) {
+                let _ = self.client.command(&["keypress", "I"]);
+            } else {
+                let _ = self.client.command(&["keypress", "i"]);
+            }
         }
 
         // F or F11: Fullscreen toggle
@@ -108,44 +139,68 @@ impl VividexApp {
             self.toggle_fullscreen(ctx);
         }
 
-        // V: Cycle Subtitles
-        if ctx.input(|i| i.key_pressed(Key::V)) {
-            self.client.cycle_subtitles();
+        // O: Open file dialog
+        if ctx.input(|i| i.key_pressed(Key::O)) {
+            self.open_file_dialog();
         }
 
-        // B: Cycle Audio Track
-        if ctx.input(|i| i.key_pressed(Key::B)) {
-            self.client.cycle_audio();
+        // Q: Quit player
+        if ctx.input(|i| i.key_pressed(Key::Q)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         self.fullscreen = !self.fullscreen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        let _ = self.client.set_property_bool("fullscreen", self.fullscreen);
     }
 }
 
 impl eframe::App for VividexApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Apply Graphite Dark theme
+        // Enforce Graphite dark theme styling
         GraphiteTheme::apply(ctx);
 
-        // Handle keyboard shortcuts
+        // Handle mpv keyboard shortcuts
         self.handle_keyboard_shortcuts(ctx);
 
-        // Poll mpv events
+        // Poll mpv internal events
         let _ = self.client.poll_events();
+
+        // Bidirectional sync between mpv (e.g. clicked OSC fullscreen button) and eframe window
+        let mpv_fs = self.client.get_property_bool("fullscreen");
+        if mpv_fs != self.fullscreen {
+            self.fullscreen = mpv_fs;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
 
         // Check if mpv render update callback signaled a new frame
         let needs_repaint = {
             let guard = self.render_ctx.lock().unwrap();
             guard.as_ref().map_or(false, |r| r.check_and_clear_repaint())
         };
+
         if needs_repaint {
             ctx.request_repaint();
+        } else if !self.client.get_idle_active() && !self.client.get_paused() {
+            // Video is playing, but no new frame was decoded this cycle.
+            // Sleep 1ms to yield the CPU and prevent busy-spinning against the 75Hz display refresh.
+            std::thread::sleep(Duration::from_millis(1));
         }
 
-        // If render context is created and there is a pending file, load it now!
+        // Handle file drop onto player window
+        let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
+        if !dropped_files.is_empty() {
+            for file in dropped_files {
+                if let Some(path) = file.path {
+                    self.load_media(path);
+                    break;
+                }
+            }
+        }
+
+        // If render context is created and there is a pending file from CLI, load it now!
         let has_render_ctx = {
             let guard = self.render_ctx.lock().unwrap();
             guard.is_some()
@@ -156,189 +211,85 @@ impl eframe::App for VividexApp {
             }
         }
 
-        // Mouse activity tracking for auto-hiding controls
-        let mouse_moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_down());
-        if mouse_moved {
-            self.last_mouse_move = Instant::now();
-        }
-        if mouse_moved || (self.fullscreen && self.last_mouse_move.elapsed().as_secs_f32() < 3.2) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
-        }
-        let controls_visible = !self.fullscreen
-            || self.last_mouse_move.elapsed().as_secs_f32() < 3.0
-            || self.client.get_paused()
-            || self.client.get_idle_active();
+        // Dynamic window title matching native mpv
+        let target_title = if let Some(title) = self.client.get_media_title() {
+            title
+        } else if let Some(ref path) = self.current_file {
+            path.file_name().map_or_else(
+                || "Vividex".to_string(),
+                |n| n.to_string_lossy().to_string(),
+            )
+        } else {
+            "Vividex".to_string()
+        };
 
-        // Top Header Panel
-        if !self.fullscreen || controls_visible {
-            egui::TopBottomPanel::top("top_panel")
-                .frame(egui::Frame::none().fill(GraphiteTheme::BG_BASE).inner_margin(8.0))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        // Brand Icon & Title
-                        ui.label(
-                            egui::RichText::new("▶ Vividex")
-                                .color(GraphiteTheme::ACCENT_PRIMARY)
-                                .strong()
-                                .size(16.0),
-                        );
-
-                        ui.separator();
-
-                        // Current File or Status
-                        let title_text = if let Some(title) = self.client.get_media_title() {
-                            title
-                        } else if let Some(ref path) = self.current_file {
-                            path.file_name().map_or_else(
-                                || "Unknown Video".to_string(),
-                                |n| n.to_string_lossy().to_string(),
-                            )
-                        } else {
-                            "No media loaded".to_string()
-                        };
-
-                        ui.label(
-                            egui::RichText::new(title_text)
-                                .color(GraphiteTheme::TEXT_PRIMARY)
-                                .size(13.0),
-                        );
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // Fullscreen toggle button
-                            let fs_label = if self.fullscreen { "🗗 Restore" } else { "⛶ Fullscreen" };
-                            if ui.button(fs_label).clicked() {
-                                self.toggle_fullscreen(ctx);
-                            }
-
-                            // Open File Button
-                            if ui.button("📂 Open Video").clicked() {
-                                self.open_file_dialog();
-                            }
-                        });
-                    });
-                });
+        if target_title != self.last_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(target_title.clone()));
+            self.last_title = target_title;
         }
 
-        // Bottom Controls Panel
-        if controls_visible {
-            egui::TopBottomPanel::bottom("bottom_controls")
-                .frame(egui::Frame::none().fill(GraphiteTheme::BG_SURFACE).inner_margin(12.0))
-                .show(ctx, |ui| {
-                    let time_pos = self.client.get_time_pos().unwrap_or(0.0);
-                    let duration = self.client.get_duration().unwrap_or(0.0);
-
-                    // Timeline Scrubber
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(Self::format_timestamp(time_pos))
-                                .color(GraphiteTheme::TEXT_MUTED)
-                                .size(12.0),
-                        );
-
-                        let mut seek_val = if self.is_seeking {
-                            self.seek_target
-                        } else {
-                            time_pos
-                        };
-
-                        let max_duration = duration.max(1.0);
-                        let slider = egui::Slider::new(&mut seek_val, 0.0..=max_duration)
-                            .show_value(false)
-                            .trailing_fill(true);
-
-                        let slider_response = ui.add_sized([ui.available_width() - 80.0, 14.0], slider);
-
-                        if slider_response.drag_started() {
-                            self.is_seeking = true;
-                        }
-                        if self.is_seeking {
-                            self.seek_target = seek_val;
-                        }
-                        if slider_response.drag_stopped() {
-                            self.is_seeking = false;
-                            self.client.seek_absolute(seek_val);
-                        }
-
-                        ui.label(
-                            egui::RichText::new(Self::format_timestamp(duration))
-                                .color(GraphiteTheme::TEXT_MUTED)
-                                .size(12.0),
-                        );
-                    });
-
-                    ui.add_space(4.0);
-
-                    // Playback Action Bar
-                    ui.horizontal(|ui| {
-                        // Play / Pause Button
-                        let is_paused = self.client.get_paused();
-                        let play_btn_text = if is_paused { "▶ Play" } else { "⏸ Pause" };
-                        if ui.button(egui::RichText::new(play_btn_text).strong().size(13.0)).clicked() {
-                            self.client.toggle_pause();
-                        }
-
-                        // Stop Button
-                        if ui.button("⏹ Stop").clicked() {
-                            self.client.stop();
-                            self.current_file = None;
-                        }
-
-                        // Seek relative shortcuts
-                        if ui.button("⏪ -10s").clicked() {
-                            self.client.seek(-10.0, false);
-                        }
-                        if ui.button("⏩ +10s").clicked() {
-                            self.client.seek(10.0, false);
-                        }
-
-                        ui.separator();
-
-                        // Volume Control
-                        let muted = self.client.get_mute();
-                        let vol_icon = if muted { "🔇" } else { "🔊" };
-                        if ui.button(vol_icon).clicked() {
-                            self.client.set_mute(!muted);
-                        }
-
-                        let mut volume = self.client.get_volume();
-                        let vol_slider = egui::Slider::new(&mut volume, 0.0..=130.0)
-                            .show_value(true)
-                            .suffix("%");
-                        let vol_response = ui.add_sized([100.0, 14.0], vol_slider);
-                        if vol_response.changed() {
-                            self.client.set_volume(volume);
-                        }
-
-                        // Telemetry / Drop counters
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let (total_drops, dec_drops) = self.client.get_dropped_frames();
-                            let avsync = self.client.get_avsync().unwrap_or(0.0) * 1000.0;
-                            let fps = self.client.get_estimated_fps().unwrap_or(0.0);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Drops: {} (Dec: {}) | A/V: {:+.1}ms | {:.1} fps",
-                                    total_drops, dec_drops, avsync, fps
-                                ))
-                                .color(if total_drops > 0 { Color32::KHAKI } else { GraphiteTheme::TEXT_MUTED })
-                                .size(11.0),
-                            );
-                        });
-                    });
-                });
-        }
-
-        // Central Video Viewport
+        // Pure edge-to-edge CentralPanel (no top panel, no bottom panel)
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(Color32::BLACK))
+            .frame(egui::Frame::none().fill(Color32::BLACK).inner_margin(0.0))
             .show(ctx, |ui| {
                 let available_size = ui.available_size();
                 let (rect, response) = ui.allocate_exact_size(available_size, Sense::click_and_drag());
 
+                let ppp = ctx.pixels_per_point();
+
+                // Forward mouse position to mpv OSC
+                if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
+                    let px_x = ((pos.x - rect.min.x) * ppp).round() as i32;
+                    let px_y = ((pos.y - rect.min.y) * ppp).round() as i32;
+                    let _ = self.client.command(&["mouse", &px_x.to_string(), &px_y.to_string()]);
+                } else {
+                    let _ = self.client.command(&["keypress", "MOUSE_LEAVE"]);
+                }
+
+                // Forward mouse clicks to mpv
+                if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)) {
+                    let _ = self.client.command(&["keydown", "MBTN_LEFT"]);
+                }
+                if ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary)) {
+                    let _ = self.client.command(&["keyup", "MBTN_LEFT"]);
+                }
+
+                if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary)) {
+                    let _ = self.client.command(&["keydown", "MBTN_RIGHT"]);
+                }
+                if ctx.input(|i| i.pointer.button_released(egui::PointerButton::Secondary)) {
+                    let _ = self.client.command(&["keyup", "MBTN_RIGHT"]);
+                }
+
+                if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Middle)) {
+                    let _ = self.client.command(&["keydown", "MBTN_MID"]);
+                }
+                if ctx.input(|i| i.pointer.button_released(egui::PointerButton::Middle)) {
+                    let _ = self.client.command(&["keyup", "MBTN_MID"]);
+                }
+
+                // Forward scroll wheel
+                let scroll_y = ctx.input(|i| i.raw_scroll_delta.y);
+                if scroll_y > 4.0 {
+                    let _ = self.client.command(&["keypress", "WHEEL_UP"]);
+                } else if scroll_y < -4.0 {
+                    let _ = self.client.command(&["keypress", "WHEEL_DOWN"]);
+                }
+
                 // Double click toggles fullscreen
                 if response.double_clicked() {
                     self.toggle_fullscreen(ctx);
-                } else if response.clicked() {
-                    self.client.toggle_pause();
+                }
+
+                // If mouse is moving or buttons are pressed, request repaint for smooth OSC animation
+                let pointer_active = ctx.input(|i| {
+                    i.pointer.delta() != Vec2::ZERO
+                        || i.pointer.any_down()
+                        || i.pointer.any_pressed()
+                        || i.pointer.any_released()
+                });
+                if pointer_active {
+                    ctx.request_repaint();
                 }
 
                 // Render OpenGL Video via PaintCallback
@@ -365,12 +316,10 @@ impl eframe::App for VividexApp {
 
                     if !client_clone.get_idle_active() {
                         if let Some(ref render_ctx) = *guard {
-                            // Query the active framebuffer binding from OpenGL
                             let bound_fbo = unsafe { gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING) };
                             let screen_w = info.screen_size_px[0] as i32;
                             let screen_h = info.screen_size_px[1] as i32;
 
-                            // Calculate physical pixel coordinates for the viewport
                             let vp = info.viewport_in_pixels();
                             let vp_x = vp.left_px;
                             let vp_y = vp.from_bottom_px;
@@ -378,14 +327,10 @@ impl eframe::App for VividexApp {
                             let vp_h = vp.height_px;
 
                             unsafe {
-                                // Set viewport to the allocated widget rectangle
                                 gl.viewport(vp_x, vp_y, vp_w, vp_h);
-
-                                // Render video frame directly to the current framebuffer
                                 render_ctx.render(bound_fbo, screen_w, screen_h);
                                 render_ctx.report_swap();
 
-                                // Restore standard egui OpenGL state
                                 gl.enable(glow::BLEND);
                                 gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                                 gl.disable(glow::DEPTH_TEST);
@@ -401,31 +346,32 @@ impl eframe::App for VividexApp {
                     callback: Arc::new(callback),
                 });
 
-                // If no file is loaded, show welcoming open-file button on top
+                // When idle / no media loaded: show clean minimal mpv-style placeholder
                 if self.current_file.is_none() || self.client.get_idle_active() {
                     let center = rect.center();
-                    let card_size = Vec2::new(320.0, 180.0);
+                    let card_size = Vec2::new(360.0, 160.0);
                     let card_rect = Rect::from_center_size(center, card_size);
 
-                    ui.painter().rect_filled(card_rect, 8.0, GraphiteTheme::BG_SURFACE);
-                    ui.painter().rect_stroke(card_rect, 8.0, Stroke::new(1.0, GraphiteTheme::BORDER_MUTED));
+                    ui.painter().rect_filled(card_rect, 10.0, Color32::from_rgb(18, 18, 20));
+                    ui.painter().rect_stroke(card_rect, 10.0, Stroke::new(1.0, Color32::from_rgb(38, 38, 42)));
 
                     let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(card_rect));
                     child_ui.vertical_centered(|ui| {
-                        ui.add_space(24.0);
-                        ui.label(
-                            egui::RichText::new("▶ Vividex Media Player")
-                                .strong()
-                                .size(18.0)
-                                .color(GraphiteTheme::TEXT_PRIMARY),
-                        );
-                        ui.label(
-                            egui::RichText::new("Hardware-optimized 4K & HDR playback")
-                                .size(12.0)
-                                .color(GraphiteTheme::TEXT_MUTED),
-                        );
                         ui.add_space(20.0);
-                        if ui.button(egui::RichText::new("📂 Open Video File").strong().size(14.0)).clicked() {
+                        ui.label(
+                            egui::RichText::new("Vividex Media Player")
+                                .strong()
+                                .size(17.0)
+                                .color(Color32::from_rgb(235, 235, 240)),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Drop a video file here or press O to open")
+                                .size(12.0)
+                                .color(Color32::from_rgb(140, 140, 150)),
+                        );
+                        ui.add_space(18.0);
+                        if ui.button(egui::RichText::new("📂 Open Video File").strong().size(13.0)).clicked() {
                             self.open_file_dialog();
                         }
                     });
@@ -434,13 +380,10 @@ impl eframe::App for VividexApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&glow::Context>) {
-        // Safe ordered shutdown
-        // 1. Destroy mpv render context
         {
             let mut guard = self.render_ctx.lock().unwrap();
             *guard = None;
         }
-        // 2. Stop client
         self.client.stop();
     }
 }

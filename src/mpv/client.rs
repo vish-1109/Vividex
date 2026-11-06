@@ -40,6 +40,14 @@ impl MpvClient {
         client.set_option("audio-client-name", "Vividex")?;
         client.set_option("sub-auto", "fuzzy")?;
 
+        // Enable mpv native On-Screen Controller (OSC) exactly as shown in screenshot
+        client.set_option("osc", "yes")?;
+        client.set_option("load-scripts", "yes")?;
+        client.set_option("load-stats-overlay", "yes")?;
+        client.set_option("input-cursor", "yes")?;
+        client.set_option("input-default-bindings", "yes")?;
+        client.set_option("script-opts", "osc-layout=bottombar,osc-seekbarstyle=bar,osc-deadzonesize=0,osc-minmousemove=1")?;
+
         // Ultra-performance Haswell optimizations (Core i5-4670, HD 4600, 19GB RAM)
         client.set_option("fbo-format", "rgb10_a2")?; // 10-bit color, 50% less memory bandwidth than 16-bit float
         client.set_option("opengl-pbo", "yes")?;      // Asynchronous PBO DMA texture transfer for 4K video
