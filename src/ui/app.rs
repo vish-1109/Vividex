@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use glow::HasContext;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct VividexApp {
     client: Arc<MpvClient>,
@@ -18,6 +18,7 @@ pub struct VividexApp {
     maximized: bool,
     last_title: String,
     last_mouse_pos: Option<(i32, i32)>,
+    last_mouse_activity: Instant,
 }
 
 impl VividexApp {
@@ -34,6 +35,7 @@ impl VividexApp {
             maximized: false,
             last_title: "Vividex".to_string(),
             last_mouse_pos: None,
+            last_mouse_activity: Instant::now(),
         })
     }
 
@@ -507,6 +509,7 @@ impl eframe::App for VividexApp {
                 let (rect, response) = ui.allocate_exact_size(available_size, Sense::click_and_drag());
 
                 let ppp = ctx.pixels_per_point();
+                let mut edge_resize_cursor = None;
 
                 // Mouse interaction & edge resizing / dragging for borderless window
                 if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
@@ -540,7 +543,7 @@ impl eframe::App for VividexApp {
                         };
 
                         if let Some((dir, cursor)) = resize_dir {
-                            ctx.set_cursor_icon(cursor);
+                            edge_resize_cursor = Some(cursor);
                             if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)) {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
                             }
@@ -595,7 +598,7 @@ impl eframe::App for VividexApp {
                     let _ = self.client.command(&["keypress", "WHEEL_DOWN"]);
                 }
 
-                // If mouse is moving or buttons are pressed, request repaint for smooth OSC animation
+                // If mouse is moving or buttons are pressed, update activity timer & request repaint
                 let pointer_active = ctx.input(|i| {
                     i.pointer.delta() != Vec2::ZERO
                         || i.pointer.any_down()
@@ -603,7 +606,23 @@ impl eframe::App for VividexApp {
                         || i.pointer.any_released()
                 });
                 if pointer_active {
+                    self.last_mouse_activity = Instant::now();
                     ctx.request_repaint();
+                }
+
+                // Cursor management: Edge resize cursor > Auto-hide after 1s during video playback > Default
+                if let Some(cursor) = edge_resize_cursor {
+                    ctx.set_cursor_icon(cursor);
+                } else if !self.client.get_idle_active() {
+                    let elapsed = self.last_mouse_activity.elapsed();
+                    if elapsed > Duration::from_millis(1000) {
+                        ctx.set_cursor_icon(egui::CursorIcon::None);
+                    } else {
+                        ctx.set_cursor_icon(egui::CursorIcon::Default);
+                        ctx.request_repaint_after(Duration::from_millis(1000).saturating_sub(elapsed));
+                    }
+                } else {
+                    ctx.set_cursor_icon(egui::CursorIcon::Default);
                 }
 
                 // Render OpenGL Video via PaintCallback
