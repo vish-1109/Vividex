@@ -164,8 +164,23 @@ impl VividexApp {
             self.open_file_dialog();
         }
 
-        // Q: Quit player
-        if ctx.input(|i| i.key_pressed(Key::Q)) {
+        // E: QMPlay2 Zoom in (Crop letterbox black bars)
+        if ctx.input(|i| i.key_pressed(Key::E)) {
+            let _ = self.client.command(&["script-binding", "vividex_menu/zoom-in"]);
+        }
+
+        // Q: QMPlay2 Zoom out (when Ctrl is not held)
+        if ctx.input(|i| !i.modifiers.ctrl && i.key_pressed(Key::Q)) {
+            let _ = self.client.command(&["script-binding", "vividex_menu/zoom-out"]);
+        }
+
+        // R or Ctrl+0: Reset zoom to 100%
+        if ctx.input(|i| i.key_pressed(Key::R) || (i.modifiers.ctrl && i.key_pressed(Key::Num0))) {
+            let _ = self.client.command(&["script-binding", "vividex_menu/zoom-reset"]);
+        }
+
+        // Ctrl+Q: Quit player
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Q)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }

@@ -658,6 +658,135 @@ mp.add_key_binding(nil, "select-crossfeed", function ()
     })
 end)
 
+
+mp.add_key_binding(nil, "select-contrast-recovery", function ()
+    local levels = {
+        {val = 0.0, label = "Disabled (Off: Standard linear tone expansion)"},
+        {val = 0.3, label = "Level 0.3 (Subtle local contrast recovery)"},
+        {val = 0.5, label = "Level 0.5 (Medium local contrast recovery)"},
+        {val = 0.8, label = "Level 0.8 (Strong local contrast recovery)"},
+    }
+
+    local current = mp.get_property_number("hdr-contrast-recovery", 0.0)
+    local items = {}
+    local default_item = 1
+
+    for i, lvl in ipairs(levels) do
+        if math.abs(lvl.val - current) < 0.1 then
+            items[i] = "✔ " .. lvl.label
+            default_item = i
+        else
+            items[i] = "   " .. lvl.label
+        end
+    end
+
+    input.select({
+        prompt = "Select HDR Contrast Recovery Level:",
+        items = items,
+        default_item = default_item,
+        submit = function (id)
+            local chosen = levels[id].val
+            mp.set_property_number("hdr-contrast-recovery", chosen)
+            local msg = (chosen > 0) and ("HDR Contrast Recovery: Level " .. chosen) or "HDR Contrast Recovery: Disabled"
+            mp.osd_message(msg, 3)
+        end,
+    })
+end)
+
+local function update_zoom(delta_scale)
+    local cur_zoom = mp.get_property_number("video-zoom", 0.0)
+    local cur_scale = math.pow(2.0, cur_zoom)
+    
+    local new_scale
+    if delta_scale == 0 then
+        new_scale = 1.0
+    else
+        new_scale = cur_scale + delta_scale
+    end
+
+    -- Clamp between 0.5x (50%) and 4.0x (400%)
+    if new_scale < 0.5 then new_scale = 0.5 end
+    if new_scale > 4.0 then new_scale = 4.0 end
+
+    -- Snap to 1.0 within threshold
+    if math.abs(new_scale - 1.0) < 0.02 then
+        new_scale = 1.0
+        mp.set_property_number("video-zoom", 0.0)
+        mp.set_property_number("video-pan-x", 0.0)
+        mp.set_property_number("video-pan-y", 0.0)
+        mp.osd_message("Zoom: 100% (Original)", 2)
+        return
+    end
+
+    local new_zoom = math.log(new_scale) / math.log(2.0)
+    mp.set_property_number("video-zoom", new_zoom)
+    
+    local percent = math.floor(new_scale * 100 + 0.5)
+    local extra = ""
+    if percent >= 132 and percent <= 138 then
+        extra = " (Crop 2.39:1 Black Bars / Fill Screen)"
+    end
+    mp.osd_message("Zoom: " .. percent .. "%" .. extra, 2)
+end
+
+mp.add_key_binding(nil, "zoom-in", function ()
+    update_zoom(0.05)
+end)
+
+mp.add_key_binding(nil, "zoom-out", function ()
+    update_zoom(-0.05)
+end)
+
+mp.add_key_binding(nil, "zoom-reset", function ()
+    update_zoom(0)
+end)
+
+mp.add_key_binding(nil, "select-zoom", function ()
+    local presets = {
+        {scale = 1.00, label = "100% (Original aspect ratio / letterboxed)"},
+        {scale = 1.10, label = "110% Zoom (Slight crop)"},
+        {scale = 1.20, label = "120% Zoom (Medium crop)"},
+        {scale = 1.344, label = "134% Zoom (Full crop: 2.39:1 to 16:9 full-screen)"},
+        {scale = 1.50, label = "150% Zoom (Close-up)"},
+    }
+
+    local cur_zoom = mp.get_property_number("video-zoom", 0.0)
+    local cur_scale = math.pow(2.0, cur_zoom)
+    local items = {}
+    local default_item = 1
+
+    for i, p in ipairs(presets) do
+        if math.abs(p.scale - cur_scale) < 0.04 then
+            items[i] = "✔ " .. p.label
+            default_item = i
+        else
+            items[i] = "   " .. p.label
+        end
+    end
+    items[#items + 1] = "   Reset Zoom & Pan (100%)"
+
+    input.select({
+        prompt = "Select Video Zoom / Crop:",
+        items = items,
+        default_item = default_item,
+        submit = function (id)
+            if id > #presets then
+                update_zoom(0)
+            else
+                local chosen = presets[id].scale
+                if chosen == 1.0 then
+                    update_zoom(0)
+                else
+                    local z = math.log(chosen) / math.log(2.0)
+                    mp.set_property_number("video-zoom", z)
+                    local percent = math.floor(chosen * 100 + 0.5)
+                    local extra = (percent >= 132 and percent <= 138) and " (Crop Black Bars / Fill Screen)" or ""
+                    mp.osd_message("Zoom: " .. percent .. "%" .. extra, 2)
+                end
+            end
+        end,
+    })
+end)
 mp.add_key_binding(nil, "select-dv-info", function ()
     local vp = mp.get_property_native("video-params")
     if not vp then
@@ -713,13 +842,16 @@ mp.add_key_binding(nil, "select-dv-info", function ()
             elseif id == 9 then
                 local current = mp.get_property_number("hdr-contrast-recovery", 0.0)
                 local next_cr = 0.3
-                if current == 0.3 then
-                    next_cr = 0.5
-                elseif current == 0.5 then
+                if current >= 0.45 then
                     next_cr = 0.0
+                elseif current >= 0.15 then
+                    next_cr = 0.5
+                else
+                    next_cr = 0.3
                 end
                 mp.set_property_number("hdr-contrast-recovery", next_cr)
-                mp.osd_message("HDR Contrast Recovery: " .. (next_cr > 0 and ("Level " .. next_cr) or "Disabled"), 3)
+                local msg = (next_cr > 0) and ("HDR Contrast Recovery: Level " .. next_cr) or "HDR Contrast Recovery: Disabled"
+                mp.osd_message(msg, 3)
             end
         end,
     })
@@ -803,8 +935,10 @@ mp.add_key_binding(nil, "menu", function ()
         {"Stats for nerds", "script-binding stats/display-page-1-toggle", true},
         {"File info", "script-binding stats/display-page-5-toggle", mp.get_property("filename")},
         {"Tone-mapping curve", "script-binding vividex_menu/select-tone-mapping", true},
+        {"HDR contrast recovery", "script-binding vividex_menu/select-contrast-recovery", true},
         {"Headphone crossfeed", "script-binding vividex_menu/select-crossfeed", true},
         {"Dolby Vision & HDR info", "script-binding vividex_menu/select-dv-info", true},
+        {"Video zoom & crop (E / Q)", "script-binding vividex_menu/select-zoom", true},
         {"Help", "script-binding stats/display-page-4-toggle", true},
     }
 
