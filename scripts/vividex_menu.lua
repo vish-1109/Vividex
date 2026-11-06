@@ -181,7 +181,137 @@ local function select_track(property, type, prompt, warning)
 end
 
 mp.add_key_binding(nil, "select-sid", function ()
-    select_track("sid", "sub", "Select a subtitle:", "No available subtitles.")
+    local tracks = {}
+    local items = {}
+    local default_item
+    local track_id = mp.get_property_native("sid")
+
+    for _, track in ipairs(mp.get_property_native("track-list") or {}) do
+        if track.type == "sub" then
+            tracks[#tracks + 1] = track
+            items[#items + 1] = format_track(track)
+
+            if track.id == track_id then
+                default_item = #items
+            end
+        end
+    end
+
+    local add_sub_idx = #items + 1
+    items[add_sub_idx] = "[+] Load external subtitle... (Ctrl+S)"
+
+    if #tracks == 0 then
+        default_item = add_sub_idx
+    end
+
+    input.select({
+        prompt = "Select a subtitle track:",
+        items = items,
+        default_item = default_item,
+        submit = function (id)
+            if id == add_sub_idx then
+                input.terminate()
+                mp.commandv("script-message", "vividex-open-subtitles")
+            else
+                mp.set_property("sid", tracks[id].selected and "no" or tracks[id].id)
+            end
+        end,
+    })
+end)
+
+mp.add_key_binding(nil, "add-sub-file", function ()
+    input.terminate()
+    mp.commandv("script-message", "vividex-open-subtitles")
+end)
+
+mp.add_key_binding(nil, "select-sub-delay", function ()
+    local cur_delay = mp.get_property_number("sub-delay", 0.0)
+    local presets = {
+        {delay = 0.0, label = "Reset Delay (0.0s)"},
+        {delay = -5.0, label = "-5.0s (Earlier)"},
+        {delay = -2.0, label = "-2.0s (Earlier)"},
+        {delay = -1.0, label = "-1.0s (Earlier)"},
+        {delay = -0.5, label = "-0.5s (Earlier)"},
+        {delay = -0.2, label = "-200ms (Earlier)"},
+        {delay = -0.1, label = "-100ms (Earlier)"},
+        {delay = 0.1, label = "+100ms (Later)"},
+        {delay = 0.2, label = "+200ms (Later)"},
+        {delay = 0.5, label = "+0.5s (Later)"},
+        {delay = 1.0, label = "+1.0s (Later)"},
+        {delay = 2.0, label = "+2.0s (Later)"},
+        {delay = 5.0, label = "+5.0s (Later)"},
+    }
+
+    local items = {}
+    local default_item = 1
+    for i, p in ipairs(presets) do
+        local is_cur = math.abs(p.delay - cur_delay) < 0.03
+        if is_cur then
+            items[i] = "✔ " .. p.label
+            default_item = i
+        else
+            items[i] = "   " .. p.label
+        end
+    end
+    local nudge_minus = #items + 1
+    items[nudge_minus] = "   [Nudge] -100 ms (Key: Z)"
+    local nudge_plus = #items + 1
+    items[nudge_plus] = "   [Nudge] +100 ms (Key: X)"
+
+    local prompt_str = string.format("Subtitle Delay (Current: %+.1f s / %+.0f ms):", cur_delay, cur_delay * 1000)
+    input.select({
+        prompt = prompt_str,
+        items = items,
+        default_item = default_item,
+        submit = function (id)
+            if id == nudge_minus then
+                mp.commandv("add", "sub-delay", -0.1)
+            elseif id == nudge_plus then
+                mp.commandv("add", "sub-delay", 0.1)
+            else
+                local chosen = presets[id].delay
+                mp.set_property_number("sub-delay", chosen)
+                local msg = (chosen == 0.0) and "Sub delay: 0 ms (Reset)" or string.format("Sub delay: %+.0f ms", chosen * 1000)
+                mp.osd_message(msg, 3)
+            end
+        end,
+    })
+end)
+
+mp.add_key_binding(nil, "select-sub-scale", function ()
+    local cur_scale = mp.get_property_number("sub-scale", 1.0)
+    local presets = {
+        {scale = 0.70, label = "70% (Tiny)"},
+        {scale = 0.85, label = "85% (Small)"},
+        {scale = 1.00, label = "100% (Normal)"},
+        {scale = 1.15, label = "115% (Medium)"},
+        {scale = 1.30, label = "130% (Large)"},
+        {scale = 1.50, label = "150% (Extra Large)"},
+    }
+
+    local items = {}
+    local default_item = 3
+    for i, p in ipairs(presets) do
+        local is_cur = math.abs(p.scale - cur_scale) < 0.04
+        if is_cur then
+            items[i] = "✔ " .. p.label
+            default_item = i
+        else
+            items[i] = "   " .. p.label
+        end
+    end
+
+    local prompt_str = string.format("Subtitle Size (Current: %.0f%%):", cur_scale * 100)
+    input.select({
+        prompt = prompt_str,
+        items = items,
+        default_item = default_item,
+        submit = function (id)
+            local chosen = presets[id].scale
+            mp.set_property_number("sub-scale", chosen)
+            mp.osd_message(string.format("Sub scale: %.0f%%", chosen * 100), 3)
+        end,
+    })
 end)
 
 mp.add_key_binding(nil, "select-secondary-sid", function ()
@@ -920,7 +1050,10 @@ mp.add_key_binding(nil, "menu", function ()
     end
 
     local menu = {
-        {"Subtitles", "script-binding vividex_menu/select-sid", sub_track_count > 0},
+        {"Subtitles", "script-binding vividex_menu/select-sid", true},
+        {"Load external subtitle... (Ctrl+S)", "script-binding vividex_menu/add-sub-file", mp.get_property("filename") ~= nil},
+        {"Subtitle delay (Z / X)", "script-binding vividex_menu/select-sub-delay", sub_track_count > 0},
+        {"Subtitle size", "script-binding vividex_menu/select-sub-scale", sub_track_count > 0},
         {"Secondary subtitles", "script-binding vividex_menu/select-secondary-sid", sub_track_count > 1},
         {"Subtitle lines", "script-binding vividex_menu/select-subtitle-line", text_sub_selected},
         {"Audio tracks", "script-binding vividex_menu/select-aid", audio_track_count > 1},

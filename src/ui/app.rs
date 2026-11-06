@@ -1,11 +1,10 @@
 //! Top-level Vividex application implementing the pure minimal mpv-native UI.
 
-use crate::mpv::ffi::MPV_EVENT_SHUTDOWN;
-use crate::mpv::{MpvClient, MpvRenderContext};
+use crate::mpv::{MpvClient, MpvEvent, MpvRenderContext};
 use crate::ui::theme::GraphiteTheme;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use glow::HasContext;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,13 +38,61 @@ impl VividexApp {
         })
     }
 
+    pub fn is_subtitle_file(path: &Path) -> bool {
+        static SUB_EXTS: &[&str] = &[
+            "srt", "ass", "ssa", "sub", "vtt", "idx", "sup", "smi", "sami", "rt", "txt", "lrc",
+        ];
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| SUB_EXTS.contains(&ext.to_lowercase().as_str()))
+            .unwrap_or(false)
+    }
+
     pub fn open_file_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Video Files", &["mkv", "mp4", "webm", "avi", "mov", "ts", "m4v", "flv", "wmv"])
+            .set_title("Open Video File")
+            .add_filter(
+                "Video Files",
+                &["mkv", "mp4", "webm", "avi", "mov", "ts", "m4v", "flv", "wmv", "mpg", "mpeg", "vob", "iso"],
+            )
             .add_filter("All Files", &["*"])
             .pick_file()
         {
             self.load_media(path);
+        }
+    }
+
+    pub fn open_subtitle_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Select Subtitle File")
+            .add_filter(
+                "Subtitle Files",
+                &[
+                    "srt", "ass", "ssa", "sub", "vtt", "idx", "sup", "smi", "sami", "rt", "txt", "lrc",
+                ],
+            )
+            .add_filter("All Files", &["*"])
+            .pick_file()
+        {
+            self.load_subtitle(path);
+        }
+    }
+
+    pub fn load_subtitle(&mut self, path: PathBuf) {
+        let path_str = path.to_string_lossy().to_string();
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "external".to_string());
+
+        if let Err(e) = self.client.command(&["sub-add", &path_str, "select"]) {
+            eprintln!("[Vividex] Failed to load subtitle '{}': {}", path_str, e);
+            let err_msg = format!("Failed to load subtitle: {}", e);
+            let _ = self.client.command(&["show-text", &err_msg, "3000"]);
+        } else {
+            let _ = self.client.set_property_bool("sub-visibility", true);
+            let msg = format!("Subtitle Loaded: {}", file_name);
+            let _ = self.client.command(&["show-text", &msg, "3000"]);
         }
     }
 
@@ -125,6 +172,43 @@ impl VividexApp {
             } else {
                 let _ = self.client.command(&["keypress", "j"]);
             }
+        }
+
+        // Ctrl+S or Alt+S: Open subtitle file dialog
+        if (ctx.input(|i| i.modifiers.ctrl || i.modifiers.alt)) && ctx.input(|i| i.key_pressed(Key::S)) {
+            self.open_subtitle_dialog();
+        }
+
+        // Z: Subtitle delay -100ms (Shift+Z: scale -10%, Ctrl+Z: reset delay)
+        if ctx.input(|i| i.key_pressed(Key::Z)) {
+            if ctx.input(|i| i.modifiers.ctrl) {
+                let _ = self.client.command(&["set", "sub-delay", "0"]);
+                let _ = self.client.command(&["show-text", "Sub delay: 0 ms (Reset)", "2000"]);
+            } else if ctx.input(|i| i.modifiers.shift) {
+                let _ = self.client.command(&["add", "sub-scale", "-0.1"]);
+            } else {
+                let _ = self.client.command(&["add", "sub-delay", "-0.1"]);
+            }
+        }
+
+        // X: Subtitle delay +100ms (Shift+X: scale +10%, Ctrl+X: reset delay)
+        if ctx.input(|i| i.key_pressed(Key::X)) {
+            if ctx.input(|i| i.modifiers.ctrl) {
+                let _ = self.client.command(&["set", "sub-delay", "0"]);
+                let _ = self.client.command(&["show-text", "Sub delay: 0 ms (Reset)", "2000"]);
+            } else if ctx.input(|i| i.modifiers.shift) {
+                let _ = self.client.command(&["add", "sub-scale", "0.1"]);
+            } else {
+                let _ = self.client.command(&["add", "sub-delay", "0.1"]);
+            }
+        }
+
+        // Alt+Up / Alt+Down: Move subtitles vertically (sub-pos)
+        if ctx.input(|i| i.modifiers.alt && i.key_pressed(Key::ArrowUp)) {
+            let _ = self.client.command(&["add", "sub-pos", "-1"]);
+        }
+        if ctx.input(|i| i.modifiers.alt && i.key_pressed(Key::ArrowDown)) {
+            let _ = self.client.command(&["add", "sub-pos", "1"]);
         }
 
         // B: Cycle audio tracks
@@ -418,12 +502,22 @@ impl eframe::App for VividexApp {
         // Handle mpv keyboard shortcuts
         self.handle_keyboard_shortcuts(ctx);
 
-        // Poll mpv internal events (handle shutdown when quit or close button clicked)
+        // Poll mpv internal events (handle shutdown or client script messages)
         let events = self.client.poll_events();
         for event in events {
-            if event == MPV_EVENT_SHUTDOWN {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                return;
+            match event {
+                MpvEvent::Shutdown => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    return;
+                }
+                MpvEvent::ClientMessage(args) => {
+                    if let Some(cmd) = args.first() {
+                        if cmd == "vividex-open-subtitles" {
+                            self.open_subtitle_dialog();
+                        }
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -464,10 +558,35 @@ impl eframe::App for VividexApp {
         // Handle file drop onto player window
         let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
         if !dropped_files.is_empty() {
+            let mut video_path = None;
+            let mut sub_path = None;
+
             for file in dropped_files {
                 if let Some(path) = file.path {
-                    self.load_media(path);
-                    break;
+                    if Self::is_subtitle_file(&path) {
+                        if sub_path.is_none() {
+                            sub_path = Some(path);
+                        }
+                    } else if video_path.is_none() {
+                        video_path = Some(path);
+                    }
+                }
+            }
+
+            if let Some(v_path) = video_path {
+                self.load_media(v_path);
+                if let Some(s_path) = sub_path {
+                    self.load_subtitle(s_path);
+                }
+            } else if let Some(s_path) = sub_path {
+                if self.client.get_idle_active() {
+                    let _ = self.client.command(&[
+                        "show-text",
+                        "Please open a video before loading subtitles",
+                        "3000",
+                    ]);
+                } else {
+                    self.load_subtitle(s_path);
                 }
             }
         }
@@ -682,6 +801,30 @@ impl eframe::App for VividexApp {
                 // When idle / no media loaded: show modern, sleek glassmorphic idle screen
                 if self.current_file.is_none() || self.client.get_idle_active() {
                     self.render_idle_screen(ui, rect, ctx);
+                } else if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+                    let banner_w = 340.0;
+                    let banner_h = 44.0;
+                    let banner_rect = Rect::from_center_size(
+                        Pos2::new(rect.center().x, rect.min.y + 60.0),
+                        Vec2::new(banner_w, banner_h),
+                    );
+                    ui.painter().rect_filled(
+                        banner_rect,
+                        10.0,
+                        Color32::from_rgba_unmultiplied(15, 23, 42, 230),
+                    );
+                    ui.painter().rect_stroke(
+                        banner_rect,
+                        10.0,
+                        Stroke::new(1.5, Color32::from_rgb(56, 189, 248)),
+                    );
+                    ui.painter().text(
+                        banner_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "📥 Drop subtitle or video to load",
+                        egui::FontId::proportional(15.0),
+                        Color32::from_rgb(240, 249, 255),
+                    );
                 }
             });
     }

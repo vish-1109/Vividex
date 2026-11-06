@@ -27,6 +27,7 @@ pub const MPV_EVENT_COMMAND_REPLY: mpv_event_id = 5;
 pub const MPV_EVENT_START_FILE: mpv_event_id = 6;
 pub const MPV_EVENT_END_FILE: mpv_event_id = 7;
 pub const MPV_EVENT_FILE_LOADED: mpv_event_id = 8;
+pub const MPV_EVENT_CLIENT_MESSAGE: mpv_event_id = 16;
 pub const MPV_EVENT_PROPERTY_CHANGE: mpv_event_id = 22;
 
 pub type mpv_format = i32;
@@ -54,6 +55,12 @@ pub struct mpv_event_property {
     pub name: *const c_char,
     pub format: mpv_format,
     pub data: *mut c_void,
+}
+
+#[repr(C)]
+pub struct mpv_event_client_message {
+    pub num_args: std::os::raw::c_int,
+    pub args: *mut *const c_char,
 }
 
 pub type mpv_render_param_type = i32;

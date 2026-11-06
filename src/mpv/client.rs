@@ -13,6 +13,13 @@ pub struct MpvClient {
 unsafe impl Send for MpvClient {}
 unsafe impl Sync for MpvClient {}
 
+#[derive(Debug, Clone)]
+pub enum MpvEvent {
+    Shutdown,
+    ClientMessage(Vec<String>),
+    Other(mpv_event_id),
+}
+
 impl MpvClient {
     /// Creates and initializes a new mpv client configured with Vividex performance defaults.
     pub fn new() -> Result<Self, String> {
@@ -39,6 +46,7 @@ impl MpvClient {
         client.set_option("framedrop", "vo")?;
         client.set_option("audio-client-name", "Vividex")?;
         client.set_option("sub-auto", "fuzzy")?;
+        client.set_option("sub-codepage", "auto")?;
 
         // Enable mpv native On-Screen Controller (OSC) with integrated window controls
         client.set_option("border", "no")?;
@@ -68,8 +76,13 @@ impl MpvClient {
         client.set_option("video-timing-offset", "0")?; // Non-blocking render presentation
 
         // Enable IPC socket for test harness and automation
-        let _ = std::fs::remove_file("/tmp/vividex_mpv.sock");
-        let _ = client.set_option("input-ipc-server", "/tmp/vividex_mpv.sock");
+        let sock_path = std::env::current_dir()
+            .map(|d| d.join(".vividex_mpv.sock"))
+            .unwrap_or_else(|_| std::path::PathBuf::from("/tmp/vividex_mpv.sock"));
+        let _ = std::fs::remove_file(&sock_path);
+        if let Some(sock_str) = sock_path.to_str() {
+            let _ = client.set_option("input-ipc-server", sock_str);
+        }
 
         // Deploy Vividex custom menu script containing Tone-Mapping, Headphone Crossfeed, and Dolby Vision tools
         let script_content = include_str!("../../scripts/vividex_menu.lua");
@@ -106,6 +119,13 @@ impl MpvClient {
         // Unbind mpv's internal double-click binding so that Vividex window management
         // coordinates fullscreen toggles without double-toggle race conditions.
         let _ = client.command(&["keybind", "MBTN_LEFT_DBL", "ignore"]);
+
+        // Subtitle bindings for direct mpv input handling
+        let _ = client.command(&["keybind", "Ctrl+s", "script-message vividex-open-subtitles"]);
+        let _ = client.command(&["keybind", "z", "add sub-delay -0.1"]);
+        let _ = client.command(&["keybind", "x", "add sub-delay 0.1"]);
+        let _ = client.command(&["keybind", "Shift+Z", "add sub-scale 0.1"]);
+        let _ = client.command(&["keybind", "Shift+X", "add sub-scale -0.1"]);
 
         Ok(client)
     }
@@ -340,7 +360,7 @@ impl MpvClient {
         }
     }
 
-    pub fn poll_events(&self) -> Vec<mpv_event_id> {
+    pub fn poll_events(&self) -> Vec<MpvEvent> {
         let mut events = Vec::new();
         loop {
             let event = unsafe { mpv_wait_event(self.handle, 0.0) };
@@ -351,7 +371,27 @@ impl MpvClient {
             if id == MPV_EVENT_NONE {
                 break;
             }
-            events.push(id);
+            if id == MPV_EVENT_SHUTDOWN {
+                events.push(MpvEvent::Shutdown);
+            } else if id == MPV_EVENT_CLIENT_MESSAGE {
+                let data = unsafe { (*event).data };
+                if !data.is_null() {
+                    let c_msg = unsafe { &*(data as *const mpv_event_client_message) };
+                    let mut args = Vec::new();
+                    if c_msg.num_args > 0 && !c_msg.args.is_null() {
+                        for i in 0..c_msg.num_args as isize {
+                            let arg_ptr = unsafe { *c_msg.args.offset(i) };
+                            if !arg_ptr.is_null() {
+                                let s = unsafe { CStr::from_ptr(arg_ptr).to_string_lossy().into_owned() };
+                                args.push(s);
+                            }
+                        }
+                    }
+                    events.push(MpvEvent::ClientMessage(args));
+                }
+            } else {
+                events.push(MpvEvent::Other(id));
+            }
         }
         events
     }
