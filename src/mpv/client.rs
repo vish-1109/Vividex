@@ -76,6 +76,10 @@ impl MpvClient {
             return Err(format!("Failed to initialize mpv (code {})", res));
         }
 
+        // Unbind mpv's internal double-click binding so that Vividex window management
+        // coordinates fullscreen toggles without double-toggle race conditions.
+        let _ = client.command(&["keybind", "MBTN_LEFT_DBL", "ignore"]);
+
         Ok(client)
     }
 

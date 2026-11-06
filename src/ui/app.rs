@@ -144,6 +144,11 @@ impl VividexApp {
             self.toggle_fullscreen(ctx);
         }
 
+        // Escape: Exit fullscreen if currently fullscreen
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && self.fullscreen {
+            self.toggle_fullscreen(ctx);
+        }
+
         // O: Open file dialog
         if ctx.input(|i| i.key_pressed(Key::O)) {
             self.open_file_dialog();
@@ -194,8 +199,8 @@ impl VividexApp {
             return;
         }
 
-        // Clean Glassmorphic Hero Card (no distracting background circle)
-        let card_size = Vec2::new(450.0, 265.0);
+        // Clean Glassmorphic Hero Card
+        let card_size = Vec2::new(450.0, 232.0);
         let card_rect = Rect::from_center_size(center, card_size);
 
         // Card background & subtle border
@@ -211,6 +216,8 @@ impl VividexApp {
         );
 
         let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(card_rect));
+        let mut btn_bottom = card_rect.min.y + 176.0;
+
         child_ui.vertical_centered(|ui| {
             // Emblem squircle at top
             let icon_rect = Rect::from_center_size(
@@ -231,8 +238,8 @@ impl VividexApp {
                 Color32::from_rgb(56, 189, 248),
             );
 
-            // Generous vertical gap between logo and VIVIDEX text
-            ui.add_space(76.0);
+            // Balanced vertical gap between logo squircle and VIVIDEX title
+            ui.add_space(72.0);
 
             // App branding
             ui.label(
@@ -241,13 +248,13 @@ impl VividexApp {
                     .strong()
                     .color(Color32::from_rgb(248, 250, 252)),
             );
-            ui.add_space(4.0);
+            ui.add_space(3.0);
             ui.label(
                 egui::RichText::new("Hardware-Accelerated Player")
                     .size(12.0)
                     .color(Color32::from_rgb(148, 163, 184)),
             );
-            ui.add_space(18.0);
+            ui.add_space(16.0);
 
             // Sleek CTA Button
             let btn = egui::Button::new(
@@ -261,12 +268,15 @@ impl VividexApp {
             .rounding(egui::Rounding::same(18.0))
             .min_size(Vec2::new(210.0, 36.0));
 
-            if ui.add(btn).clicked() {
+            let btn_response = ui.add(btn);
+            btn_bottom = btn_response.rect.max.y;
+
+            if btn_response.clicked() {
                 self.open_file_dialog();
             }
         });
 
-        // 2. Mathematically pixel-perfect centered shortcut chips
+        // 2. Mathematically pixel-perfect centered shortcut chips placed cleanly below button
         let chips = [
             ("O", "Open"),
             ("Space", "Pause"),
@@ -322,8 +332,8 @@ impl VividexApp {
             }
         }
 
-        // Exact subpixel center calculation: card_center - (total_width / 2)
-        let row_y = card_rect.max.y - 34.0;
+        // Exact 15px gap below Choose Video File button
+        let row_y = btn_bottom + 15.0 + 8.5;
         let mut cursor_x = center.x - (total_row_w / 2.0);
 
         for (i, chip) in chip_layouts.iter().enumerate() {
@@ -512,18 +522,17 @@ impl eframe::App for VividexApp {
                         }
                     }
 
-                    // 2. Drag window by the top integrated title bar
+                    // 2. Drag window by the top integrated title bar (when not fullscreen)
                     // Top bar is height 32. Right side has _ [] X (width ~90).
-                    if pos.y < rect.min.y + 32.0 && pos.x < rect.max.x - 90.0 {
-                        if response.double_clicked() {
-                            self.maximized = !self.maximized;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.maximized));
-                            let _ = self.client.set_property_bool("window-maximized", self.maximized);
-                        } else if ctx.input(|i| i.pointer.is_decidedly_dragging() && i.pointer.primary_down()) {
+                    let is_window_controls = pos.y < rect.min.y + 32.0 && pos.x >= rect.max.x - 90.0;
+                    if !self.fullscreen && pos.y < rect.min.y + 32.0 && !is_window_controls {
+                        if ctx.input(|i| i.pointer.is_decidedly_dragging() && i.pointer.primary_down()) {
                             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
-                    } else if pos.y >= rect.min.y + 32.0 && response.double_clicked() {
-                        // Double click on video toggles fullscreen
+                    }
+
+                    // 3. Double click anywhere in the window (except on _ [] X controls) toggles fullscreen
+                    if !is_window_controls && response.double_clicked() {
                         self.toggle_fullscreen(ctx);
                     }
                 } else if self.last_mouse_pos.is_some() {
