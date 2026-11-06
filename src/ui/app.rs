@@ -3,7 +3,7 @@
 use crate::mpv::ffi::MPV_EVENT_SHUTDOWN;
 use crate::mpv::{MpvClient, MpvRenderContext};
 use crate::ui::theme::GraphiteTheme;
-use eframe::egui::{self, Color32, Key, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use glow::HasContext;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -159,6 +159,158 @@ impl VividexApp {
         self.fullscreen = !self.fullscreen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         let _ = self.client.set_property_bool("fullscreen", self.fullscreen);
+    }
+
+    fn render_idle_screen(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context) {
+        let center = rect.center();
+        let is_hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+
+        if is_hovering {
+            // Drag-over active target with cyan glow
+            let drop_box = rect.shrink(32.0);
+            ui.painter().rect_filled(drop_box, 16.0, Color32::from_rgba_unmultiplied(14, 165, 233, 28));
+            ui.painter().rect_stroke(
+                drop_box,
+                16.0,
+                Stroke::new(2.5, Color32::from_rgb(56, 189, 248)),
+            );
+
+            let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(drop_box));
+            child_ui.vertical_centered(|ui| {
+                ui.add_space(drop_box.height() * 0.36);
+                ui.label(
+                    egui::RichText::new("📥")
+                        .size(46.0)
+                        .color(Color32::from_rgb(56, 189, 248)),
+                );
+                ui.add_space(14.0);
+                ui.label(
+                    egui::RichText::new("Drop video to play immediately")
+                        .size(20.0)
+                        .strong()
+                        .color(Color32::from_rgb(240, 249, 255)),
+                );
+            });
+            return;
+        }
+
+        // Ambient radial glow behind card
+        ui.painter().circle_filled(
+            center,
+            180.0,
+            Color32::from_rgba_unmultiplied(59, 130, 246, 14),
+        );
+        ui.painter().circle_filled(
+            center,
+            110.0,
+            Color32::from_rgba_unmultiplied(99, 102, 241, 18),
+        );
+
+        // Glassmorphic Hero Card
+        let card_size = Vec2::new(440.0, 260.0);
+        let card_rect = Rect::from_center_size(center, card_size);
+
+        // Background & subtle border
+        ui.painter().rect_filled(
+            card_rect,
+            18.0,
+            Color32::from_rgba_unmultiplied(14, 17, 26, 240),
+        );
+        ui.painter().rect_stroke(
+            card_rect,
+            18.0,
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(59, 130, 246, 50)),
+        );
+
+        let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(card_rect));
+        child_ui.vertical_centered(|ui| {
+            ui.add_space(20.0);
+
+            // Modern emblem squircle
+            let icon_rect = Rect::from_center_size(
+                Pos2::new(center.x, card_rect.min.y + 44.0),
+                Vec2::new(44.0, 44.0),
+            );
+            ui.painter().rect_filled(icon_rect, 12.0, Color32::from_rgb(22, 28, 44));
+            ui.painter().rect_stroke(
+                icon_rect,
+                12.0,
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(59, 130, 246, 140)),
+            );
+            ui.painter().text(
+                icon_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "▶",
+                egui::FontId::proportional(18.0),
+                Color32::from_rgb(56, 189, 248),
+            );
+
+            ui.add_space(46.0);
+
+            // App branding
+            ui.label(
+                egui::RichText::new("V I V I D E X")
+                    .size(19.0)
+                    .strong()
+                    .color(Color32::from_rgb(248, 250, 252)),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new("Hardware-Accelerated 4K HDR Player")
+                    .size(12.0)
+                    .color(Color32::from_rgb(148, 163, 184)),
+            );
+            ui.add_space(16.0);
+
+            // Sleek CTA Button
+            let btn = egui::Button::new(
+                egui::RichText::new("📂  Choose Video File")
+                    .size(13.0)
+                    .strong()
+                    .color(Color32::WHITE),
+            )
+            .fill(Color32::from_rgb(37, 99, 235))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(59, 130, 246)))
+            .rounding(egui::Rounding::same(18.0))
+            .min_size(Vec2::new(210.0, 36.0));
+
+            if ui.add(btn).clicked() {
+                self.open_file_dialog();
+            }
+
+            ui.add_space(16.0);
+
+            // Shortcut chip hints
+            ui.horizontal(|ui| {
+                ui.add_space(28.0);
+                Self::render_key_chip(ui, "O", "Open");
+                ui.label(egui::RichText::new("•").color(Color32::from_rgb(71, 85, 105)));
+                Self::render_key_chip(ui, "Space", "Pause");
+                ui.label(egui::RichText::new("•").color(Color32::from_rgb(71, 85, 105)));
+                Self::render_key_chip(ui, "F", "Fullscreen");
+                ui.label(egui::RichText::new("•").color(Color32::from_rgb(71, 85, 105)));
+                Self::render_key_chip(ui, "I", "Stats");
+            });
+        });
+    }
+
+    fn render_key_chip(ui: &mut egui::Ui, key: &str, label: &str) {
+        let badge_btn = egui::Button::new(
+            egui::RichText::new(key)
+                .size(10.0)
+                .strong()
+                .color(Color32::from_rgb(226, 232, 240)),
+        )
+        .fill(Color32::from_rgb(30, 36, 52))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(51, 65, 85)))
+        .rounding(egui::Rounding::same(4.0));
+
+        let _ = ui.add(badge_btn);
+        ui.label(
+            egui::RichText::new(label)
+                .size(11.0)
+                .color(Color32::from_rgb(148, 163, 184)),
+        );
     }
 }
 
@@ -415,35 +567,9 @@ impl eframe::App for VividexApp {
                     callback: Arc::new(callback),
                 });
 
-                // When idle / no media loaded: show clean minimal mpv-style placeholder
+                // When idle / no media loaded: show modern, sleek glassmorphic idle screen
                 if self.current_file.is_none() || self.client.get_idle_active() {
-                    let center = rect.center();
-                    let card_size = Vec2::new(360.0, 160.0);
-                    let card_rect = Rect::from_center_size(center, card_size);
-
-                    ui.painter().rect_filled(card_rect, 10.0, Color32::from_rgb(18, 18, 20));
-                    ui.painter().rect_stroke(card_rect, 10.0, Stroke::new(1.0, Color32::from_rgb(38, 38, 42)));
-
-                    let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(card_rect));
-                    child_ui.vertical_centered(|ui| {
-                        ui.add_space(20.0);
-                        ui.label(
-                            egui::RichText::new("Vividex Media Player")
-                                .strong()
-                                .size(17.0)
-                                .color(Color32::from_rgb(235, 235, 240)),
-                        );
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("Drop a video file here or press O to open")
-                                .size(12.0)
-                                .color(Color32::from_rgb(140, 140, 150)),
-                        );
-                        ui.add_space(18.0);
-                        if ui.button(egui::RichText::new("📂 Open Video File").strong().size(13.0)).clicked() {
-                            self.open_file_dialog();
-                        }
-                    });
+                    self.render_idle_screen(ui, rect, ctx);
                 }
             });
     }

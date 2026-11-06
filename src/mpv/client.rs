@@ -50,7 +50,7 @@ impl MpvClient {
         client.set_option("input-default-bindings", "yes")?;
         client.set_option(
             "script-opts",
-            "osc-layout=bottombar,osc-seekbarstyle=bar,osc-deadzonesize=0,osc-minmousemove=1,osc-windowcontrols=yes,osc-windowcontrols_title=${media-title}",
+            "osc-layout=bottombar,osc-seekbarstyle=bar,osc-deadzonesize=0,osc-minmousemove=1,osc-windowcontrols=yes,osc-windowcontrols_title=${media-title},osc-boxalpha=80,osc-hidetimeout=1000,osc-fadeduration=250",
         )?;
 
         // Ultra-performance Haswell optimizations (Core i5-4670, HD 4600, 19GB RAM)
