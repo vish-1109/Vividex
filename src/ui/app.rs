@@ -15,6 +15,7 @@ pub struct VividexApp {
     pending_file: Option<PathBuf>,
     fullscreen: bool,
     last_title: String,
+    last_mouse_pos: Option<(i32, i32)>,
 }
 
 impl VividexApp {
@@ -29,6 +30,7 @@ impl VividexApp {
             pending_file: initial_file,
             fullscreen: false,
             last_title: "Vividex".to_string(),
+            last_mouse_pos: None,
         })
     }
 
@@ -237,12 +239,16 @@ impl eframe::App for VividexApp {
 
                 let ppp = ctx.pixels_per_point();
 
-                // Forward mouse position to mpv OSC
+                // Forward mouse position to mpv OSC only on movement
                 if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
                     let px_x = ((pos.x - rect.min.x) * ppp).round() as i32;
                     let px_y = ((pos.y - rect.min.y) * ppp).round() as i32;
-                    let _ = self.client.command(&["mouse", &px_x.to_string(), &px_y.to_string()]);
-                } else {
+                    if self.last_mouse_pos != Some((px_x, px_y)) {
+                        self.last_mouse_pos = Some((px_x, px_y));
+                        let _ = self.client.command(&["mouse", &px_x.to_string(), &px_y.to_string()]);
+                    }
+                } else if self.last_mouse_pos.is_some() {
+                    self.last_mouse_pos = None;
                     let _ = self.client.command(&["keypress", "MOUSE_LEAVE"]);
                 }
 
