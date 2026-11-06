@@ -47,6 +47,7 @@ impl MpvClient {
         client.set_option("demuxer-max-bytes", "512M")?; // 512MB RAM read-ahead buffer
         client.set_option("demuxer-readahead-secs", "20")?; // Pre-buffer 20 seconds ahead
         client.set_option("demuxer-max-back-bytes", "100M")?; // Instant back-seeking cache
+        client.set_option("video-timing-offset", "0")?; // Non-blocking render presentation
 
         // Enable IPC socket for test harness and automation
         let _ = std::fs::remove_file("/tmp/vividex_mpv.sock");

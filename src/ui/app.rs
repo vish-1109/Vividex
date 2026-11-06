@@ -383,10 +383,9 @@ impl eframe::App for VividexApp {
                                 // Set viewport to the allocated widget rectangle
                                 gl.viewport(vp_x, vp_y, vp_w, vp_h);
 
-                                // Render video frame if a new frame is ready
-                                if render_ctx.render(bound_fbo, screen_w, screen_h) {
-                                    render_ctx.report_swap();
-                                }
+                                // Render video frame directly to the current framebuffer
+                                render_ctx.render(bound_fbo, screen_w, screen_h);
+                                render_ctx.report_swap();
 
                                 // Restore standard egui OpenGL state
                                 gl.enable(glow::BLEND);
