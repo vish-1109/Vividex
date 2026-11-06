@@ -40,12 +40,17 @@ impl MpvClient {
         client.set_option("audio-client-name", "Vividex")?;
         client.set_option("sub-auto", "fuzzy")?;
 
-        // Multi-core CPU & RAM caching optimizations for Haswell (Core i5-4670, 19GB RAM)
-        client.set_option("vd-lavc-threads", "4")?; // Explicitly engage all 4 Haswell physical cores
-        client.set_option("vd-lavc-dr", "yes")?;    // Direct rendering (zero-copy decoder buffers)
-        client.set_option("vd-lavc-fast", "yes")?;  // SIMD AVX2 acceleration in libavcodec
+        // Ultra-performance Haswell optimizations (Core i5-4670, HD 4600, 19GB RAM)
+        client.set_option("fbo-format", "rgb10_a2")?; // 10-bit color, 50% less memory bandwidth than 16-bit float
+        client.set_option("opengl-pbo", "yes")?;      // Asynchronous PBO DMA texture transfer for 4K video
+        client.set_option("linear-downscaling", "no")?; // Eliminate linear-light conversion shader pass
+        client.set_option("sigmoid-upscaling", "no")?;   // Eliminate sigmoidal shader pass
+        client.set_option("correct-downscaling", "no")?; // Eliminate texture sampling loop overhead
+        client.set_option("vd-lavc-threads", "4")?;   // Explicitly pin all 4 Haswell physical cores
+        client.set_option("vd-lavc-dr", "yes")?;      // Direct rendering (zero-copy decoder buffers)
+        client.set_option("vd-lavc-fast", "yes")?;    // Vectorized AVX2 SIMD acceleration in libavcodec
         client.set_option("demuxer-max-bytes", "512M")?; // 512MB RAM read-ahead buffer
-        client.set_option("demuxer-readahead-secs", "20")?; // Pre-buffer 20 seconds ahead
+        client.set_option("demuxer-readahead-secs", "30")?; // Pre-buffer 30 seconds ahead in RAM
         client.set_option("demuxer-max-back-bytes", "100M")?; // Instant back-seeking cache
         client.set_option("video-timing-offset", "0")?; // Non-blocking render presentation
 

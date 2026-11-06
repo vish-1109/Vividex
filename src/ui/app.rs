@@ -156,15 +156,13 @@ impl eframe::App for VividexApp {
             }
         }
 
-        // Keep repainting if video is actively playing
-        if !self.client.get_paused() && !self.client.get_idle_active() && self.current_file.is_some() {
-            ctx.request_repaint();
-        }
-
         // Mouse activity tracking for auto-hiding controls
         let mouse_moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_down());
         if mouse_moved {
             self.last_mouse_move = Instant::now();
+        }
+        if mouse_moved || (self.fullscreen && self.last_mouse_move.elapsed().as_secs_f32() < 3.2) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         let controls_visible = !self.fullscreen
             || self.last_mouse_move.elapsed().as_secs_f32() < 3.0
