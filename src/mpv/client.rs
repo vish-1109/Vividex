@@ -1,0 +1,312 @@
+#![allow(dead_code)]
+//! Safe wrapper around mpv_handle for player commands, options, and property queries.
+
+use crate::mpv::ffi::*;
+use std::ffi::{c_void, CStr, CString};
+use std::ptr;
+
+pub struct MpvClient {
+    handle: *mut mpv_handle,
+}
+
+// mpv_handle is safe to send between threads when using thread-safe client API calls.
+unsafe impl Send for MpvClient {}
+unsafe impl Sync for MpvClient {}
+
+impl MpvClient {
+    /// Creates and initializes a new mpv client configured with Vividex performance defaults.
+    pub fn new() -> Result<Self, String> {
+        let handle = unsafe { mpv_create() };
+        if handle.is_null() {
+            return Err("Failed to create mpv instance".to_string());
+        }
+
+        let client = Self { handle };
+
+        // Configure Vividex performance defaults before initialization
+        client.set_option("vo", "libmpv")?;
+        client.set_option("gpu-api", "opengl")?;
+        client.set_option("keep-open", "yes")?;
+        client.set_option("idle", "yes")?;
+
+        // Haswell performance optimizations verified in Phase 0.6
+        client.set_option("scale", "bilinear")?;
+        client.set_option("cscale", "bilinear")?;
+        client.set_option("dscale", "bilinear")?;
+        client.set_option("dither", "fruit")?;
+        client.set_option("tone-mapping", "mobius")?;
+        client.set_option("hdr-compute-peak", "no")?;
+        client.set_option("vd-lavc-threads", "0")?; // Auto thread allocation
+        client.set_option("framedrop", "vo")?;
+        client.set_option("audio-client-name", "Vividex")?;
+        client.set_option("sub-auto", "fuzzy")?;
+
+        // Enable IPC socket for test harness and automation
+        let _ = std::fs::remove_file("/tmp/vividex_mpv.sock");
+        let _ = client.set_option("input-ipc-server", "/tmp/vividex_mpv.sock");
+
+        let res = unsafe { mpv_initialize(handle) };
+        if res < 0 {
+            return Err(format!("Failed to initialize mpv (code {})", res));
+        }
+
+        Ok(client)
+    }
+
+    pub fn raw_handle(&self) -> *mut mpv_handle {
+        self.handle
+    }
+
+    pub fn set_option(&self, name: &str, value: &str) -> Result<(), String> {
+        let c_name = CString::new(name).map_err(|e| e.to_string())?;
+        let c_val = CString::new(value).map_err(|e| e.to_string())?;
+        let res = unsafe {
+            mpv_set_option_string(self.handle, c_name.as_ptr(), c_val.as_ptr())
+        };
+        if res < 0 {
+            Err(format!("mpv_set_option_string('{}', '{}') failed: {}", name, value, res))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn set_property_string(&self, name: &str, value: &str) -> Result<(), String> {
+        let c_name = CString::new(name).map_err(|e| e.to_string())?;
+        let c_val = CString::new(value).map_err(|e| e.to_string())?;
+        let res = unsafe {
+            mpv_set_property_string(self.handle, c_name.as_ptr(), c_val.as_ptr())
+        };
+        if res < 0 {
+            Err(format!("mpv_set_property_string('{}', '{}') failed: {}", name, value, res))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn command(&self, args: &[&str]) -> Result<(), String> {
+        let c_strings: Vec<CString> = args
+            .iter()
+            .map(|s| CString::new(*s).map_err(|e| e.to_string()))
+            .collect::<Result<_, _>>()?;
+        let mut ptrs: Vec<*const std::os::raw::c_char> = c_strings.iter().map(|cs| cs.as_ptr()).collect();
+        ptrs.push(ptr::null());
+
+        let res = unsafe { mpv_command(self.handle, ptrs.as_ptr()) };
+        if res < 0 {
+            Err(format!("mpv_command failed with code {}", res))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn load_file(&self, path: &str) -> Result<(), String> {
+        self.command(&["loadfile", path, "replace"])
+    }
+
+    pub fn play(&self) {
+        let _ = self.set_property_bool("pause", false);
+    }
+
+    pub fn pause(&self) {
+        let _ = self.set_property_bool("pause", true);
+    }
+
+    pub fn toggle_pause(&self) {
+        let is_paused = self.get_paused();
+        let _ = self.set_property_bool("pause", !is_paused);
+    }
+
+    pub fn stop(&self) {
+        let _ = self.command(&["stop"]);
+    }
+
+    pub fn seek(&self, seconds: f64, exact: bool) {
+        let mode = if exact { "exact" } else { "relative" };
+        let sec_str = format!("{:.3}", seconds);
+        let _ = self.command(&["seek", &sec_str, mode]);
+    }
+
+    pub fn seek_absolute(&self, seconds: f64) {
+        let sec_str = format!("{:.3}", seconds);
+        let _ = self.command(&["seek", &sec_str, "absolute"]);
+    }
+
+    pub fn set_property_bool(&self, name: &str, val: bool) -> Result<(), String> {
+        let c_name = CString::new(name).map_err(|e| e.to_string())?;
+        let mut int_val: i32 = if val { 1 } else { 0 };
+        let res = unsafe {
+            mpv_set_property(
+                self.handle,
+                c_name.as_ptr(),
+                MPV_FORMAT_FLAG,
+                &mut int_val as *mut _ as *mut c_void,
+            )
+        };
+        if res < 0 {
+            Err(format!("set_property_bool('{}') failed: {}", name, res))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn get_property_bool(&self, name: &str) -> bool {
+        let Ok(c_name) = CString::new(name) else { return false };
+        let mut val: i32 = 0;
+        let res = unsafe {
+            mpv_get_property(
+                self.handle,
+                c_name.as_ptr(),
+                MPV_FORMAT_FLAG,
+                &mut val as *mut _ as *mut c_void,
+            )
+        };
+        res >= 0 && val != 0
+    }
+
+    pub fn get_property_f64(&self, name: &str) -> Option<f64> {
+        let c_name = CString::new(name).ok()?;
+        let mut val: f64 = 0.0;
+        let res = unsafe {
+            mpv_get_property(
+                self.handle,
+                c_name.as_ptr(),
+                MPV_FORMAT_DOUBLE,
+                &mut val as *mut _ as *mut c_void,
+            )
+        };
+        if res >= 0 {
+            Some(val)
+        } else {
+            None
+        }
+    }
+
+    pub fn set_property_f64(&self, name: &str, val: f64) -> Result<(), String> {
+        let c_name = CString::new(name).map_err(|e| e.to_string())?;
+        let mut float_val = val;
+        let res = unsafe {
+            mpv_set_property(
+                self.handle,
+                c_name.as_ptr(),
+                MPV_FORMAT_DOUBLE,
+                &mut float_val as *mut _ as *mut c_void,
+            )
+        };
+        if res < 0 {
+            Err(format!("set_property_f64('{}') failed: {}", name, res))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn get_paused(&self) -> bool {
+        self.get_property_bool("pause")
+    }
+
+    pub fn get_idle_active(&self) -> bool {
+        self.get_property_bool("idle-active")
+    }
+
+    pub fn get_time_pos(&self) -> Option<f64> {
+        self.get_property_f64("time-pos")
+    }
+
+    pub fn get_duration(&self) -> Option<f64> {
+        self.get_property_f64("duration")
+    }
+
+    pub fn get_volume(&self) -> f64 {
+        self.get_property_f64("volume").unwrap_or(100.0)
+    }
+
+    pub fn set_volume(&self, vol: f64) {
+        let _ = self.set_property_f64("volume", vol.clamp(0.0, 150.0));
+    }
+
+    pub fn get_mute(&self) -> bool {
+        self.get_property_bool("mute")
+    }
+
+    pub fn set_mute(&self, mute: bool) {
+        let _ = self.set_property_bool("mute", mute);
+    }
+
+    pub fn get_media_title(&self) -> Option<String> {
+        let c_name = CString::new("media-title").ok()?;
+        let ptr = unsafe { mpv_get_property_string(self.handle, c_name.as_ptr()) };
+        if ptr.is_null() {
+            None
+        } else {
+            let s = unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() };
+            unsafe { mpv_free(ptr as *mut c_void) };
+            Some(s)
+        }
+    }
+
+    pub fn get_dropped_frames(&self) -> (i64, i64) {
+        let total = self.get_property_i64("frame-drop-count").unwrap_or(0);
+        let dec = self.get_property_i64("decoder-frame-drop-count").unwrap_or(0);
+        (total, dec)
+    }
+
+    pub fn get_avsync(&self) -> Option<f64> {
+        self.get_property_f64("avsync")
+    }
+
+    pub fn get_estimated_fps(&self) -> Option<f64> {
+        self.get_property_f64("estimated-vf-fps")
+    }
+
+    pub fn cycle_subtitles(&self) {
+        let _ = self.command(&["cycle", "sub"]);
+    }
+
+    pub fn cycle_audio(&self) {
+        let _ = self.command(&["cycle", "audio"]);
+    }
+
+    pub fn get_property_i64(&self, name: &str) -> Option<i64> {
+        let c_name = CString::new(name).ok()?;
+        let mut val: i64 = 0;
+        let res = unsafe {
+            mpv_get_property(
+                self.handle,
+                c_name.as_ptr(),
+                MPV_FORMAT_INT64,
+                &mut val as *mut _ as *mut c_void,
+            )
+        };
+        if res >= 0 {
+            Some(val)
+        } else {
+            None
+        }
+    }
+
+    pub fn poll_events(&self) -> Vec<mpv_event_id> {
+        let mut events = Vec::new();
+        loop {
+            let event = unsafe { mpv_wait_event(self.handle, 0.0) };
+            if event.is_null() {
+                break;
+            }
+            let id = unsafe { (*event).event_id };
+            if id == MPV_EVENT_NONE {
+                break;
+            }
+            events.push(id);
+        }
+        events
+    }
+}
+
+impl Drop for MpvClient {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe {
+                mpv_terminate_destroy(self.handle);
+            }
+            self.handle = ptr::null_mut();
+        }
+    }
+}

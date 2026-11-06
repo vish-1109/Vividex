@@ -1,0 +1,17 @@
+[package]
+name = "vividex"
+version = "0.1.0"
+edition = "2021"
+authors = ["Vividex Contributors"]
+description = "A lightweight, high-performance desktop media player"
+
+[dependencies]
+eframe = { version = "0.30", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+egui = "0.30"
+egui_glow = "0.30"
+glow = "0.16"
+rfd = "0.15"
+libc = "0.2"
+
+[build-dependencies]
+pkg-config = "0.3"
