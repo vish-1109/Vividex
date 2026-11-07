@@ -1,0 +1,17 @@
+[Desktop Entry]
+Name=Vividex
+GenericName=Media Player
+Comment=Hardware-Accelerated 4K HDR Media Player
+Exec=vividex %U
+Icon=vividex
+Terminal=false
+Type=Application
+Categories=AudioVideo;Player;Video;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/x-flv;video/x-ms-wmv;video/mpeg;video/ogg;video/mp2t;application/ogg;application/x-ogg;video/avi;video/x-m4v;
+StartupWMClass=vividex
+Keywords=video;movie;film;player;mpv;hdr;4k;media;
+Actions=NewWindow;
+
+[Desktop Action NewWindow]
+Name=Open New Window
+Exec=vividex
