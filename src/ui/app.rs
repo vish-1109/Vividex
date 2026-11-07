@@ -98,6 +98,10 @@ impl VividexApp {
 
     pub fn load_media(&mut self, path: PathBuf) {
         if let Some(path_str) = path.to_str() {
+            // Save watch-later state of previously active video before loading new one
+            if !self.client.get_idle_active() {
+                let _ = self.client.command(&["write-watch-later-config"]);
+            }
             if let Err(e) = self.client.load_file(path_str) {
                 eprintln!("[Vividex] Failed to load file '{}': {}", path_str, e);
             } else {
@@ -271,6 +275,7 @@ impl VividexApp {
 
         // Ctrl+Q: Quit player
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Q)) {
+            let _ = self.client.command(&["write-watch-later-config"]);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -511,6 +516,7 @@ impl eframe::App for VividexApp {
         for event in events {
             match event {
                 MpvEvent::Shutdown => {
+                    let _ = self.client.command(&["write-watch-later-config"]);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     return;
                 }
@@ -834,6 +840,7 @@ impl eframe::App for VividexApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&glow::Context>) {
+        let _ = self.client.command(&["write-watch-later-config"]);
         {
             let mut guard = self.render_ctx.lock().unwrap();
             *guard = None;

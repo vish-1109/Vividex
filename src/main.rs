@@ -30,6 +30,7 @@ fn main() -> eframe::Result<()> {
 
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Vividex")
+        .with_app_id("vividex")
         .with_inner_size([1280.0, 720.0])
         .with_min_inner_size([480.0, 320.0])
         .with_decorations(false)

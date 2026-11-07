@@ -53,6 +53,20 @@ impl MpvClient {
         client.set_option("sub-auto", "fuzzy")?;
         client.set_option("sub-codepage", "auto")?;
 
+        // Automatic resume playback (save position, audio track, and subtitle state on quit)
+        let state_dir = std::env::var("XDG_STATE_HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+                std::path::PathBuf::from(home).join(".local/state")
+            })
+            .join("vividex/watch_later");
+        let _ = std::fs::create_dir_all(&state_dir);
+        if let Some(state_str) = state_dir.to_str() {
+            let _ = client.set_option("watch-later-directory", state_str);
+        }
+        client.set_option("save-position-on-quit", "yes")?;
+
         // Enable mpv native On-Screen Controller (OSC) with integrated window controls
         client.set_option("border", "no")?;
         client.set_option("title", "Vividex")?;
@@ -81,30 +95,37 @@ impl MpvClient {
         client.set_option("video-timing-offset", "0")?; // Non-blocking render presentation
 
         // Enable IPC socket for test harness and automation
-        let sock_path = std::env::current_dir()
-            .map(|d| d.join(".vividex_mpv.sock"))
-            .unwrap_or_else(|_| std::path::PathBuf::from("/tmp/vividex_mpv.sock"));
+        let sock_path = std::env::var("XDG_RUNTIME_DIR")
+            .map(|r| std::path::PathBuf::from(r).join("vividex_mpv.sock"))
+            .unwrap_or_else(|_| {
+                std::env::current_dir()
+                    .map(|d| d.join(".vividex_mpv.sock"))
+                    .unwrap_or_else(|_| std::path::PathBuf::from("/tmp/vividex_mpv.sock"))
+            });
         let _ = std::fs::remove_file(&sock_path);
         if let Some(sock_str) = sock_path.to_str() {
             let _ = client.set_option("input-ipc-server", sock_str);
         }
 
-        // Deploy Vividex custom menu script containing Tone-Mapping, Headphone Crossfeed, and Dolby Vision tools
+        // Deploy Vividex custom menu script containing Tone-Mapping, Cinema Audio Profiles, and Dolby Vision tools
         let script_content = include_str!("../../scripts/vividex_menu.lua");
         let script_path = if let Ok(dir) = std::env::current_dir() {
             let p = dir.join("scripts/vividex_menu.lua");
             if p.exists() {
                 Some(p)
             } else {
-                let target_dir = dir.join("scripts");
-                let _ = std::fs::create_dir_all(&target_dir);
-                let target = target_dir.join("vividex_menu.lua");
+                let config_dir = std::env::var("XDG_CONFIG_HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|_| {
+                        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+                        std::path::PathBuf::from(home).join(".config")
+                    })
+                    .join("vividex/scripts");
+                let _ = std::fs::create_dir_all(&config_dir);
+                let target = config_dir.join("vividex_menu.lua");
                 let _ = std::fs::write(&target, script_content);
                 Some(target)
             }
-        } else if let Ok(exe) = std::env::current_exe() {
-            let p = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(|p| p.join("scripts/vividex_menu.lua"));
-            p.filter(|p| p.exists())
         } else {
             None
         };
