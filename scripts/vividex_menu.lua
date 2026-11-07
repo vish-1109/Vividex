@@ -711,7 +711,7 @@ mp.add_key_binding(nil, "show-properties", function ()
 end)
 
 
-local current_crossfeed = "off"
+local current_audio_profile = "pure"
 
 mp.add_key_binding(nil, "select-tone-mapping", function ()
     local curves = {
@@ -750,42 +750,84 @@ mp.add_key_binding(nil, "select-tone-mapping", function ()
     })
 end)
 
-mp.add_key_binding(nil, "select-crossfeed", function ()
-    local modes = {
-        {id = "off", label = "Off (Standard Stereo - direct headphones)", filter = ""},
-        {id = "default", label = "Bauer Default (700Hz, 4.5dB - subtle room acoustic blend)", filter = "lavfi=[bs2b=profile=default]"},
-        {id = "cmoy", label = "Chu Moy (700Hz, 6.0dB - natural crossfeed blend)", filter = "lavfi=[bs2b=profile=cmoy]"},
-        {id = "jmeier", label = "Jan Meier (650Hz, 9.5dB - full binaural speaker simulation)", filter = "lavfi=[bs2b=profile=jmeier]"},
-    }
+local audio_profiles = {
+    {
+        id = "pure",
+        label = "Pure Theatrical (Audiophile Direct - Untouched Studio Master)",
+        short_name = "Pure Theatrical (Direct)",
+        filter = "",
+    },
+    {
+        id = "dialogue",
+        label = "Dialogue Enhancer (Voice Clarity Boost - Crisp Dialogue & Whispers)",
+        short_name = "Dialogue Enhancer (Voice Boost)",
+        filter = "lavfi=[equalizer=f=1800:width_type=o:w=1.8:g=5,equalizer=f=3000:width_type=o:w=1.5:g=3,dynaudnorm=f=75:g=15:p=0.65]",
+    },
+    {
+        id = "night",
+        label = "Dynamic Cinema Normalizer (Loud & Clear / Night Mode)",
+        short_name = "Dynamic Normalizer (Loud & Clear)",
+        filter = "lavfi=[dynaudnorm=f=75:g=25:p=0.60]",
+    },
+    {
+        id = "cinema",
+        label = "JBL Cinema Impact (Bass Rumble & Foley Detail for Headphones/IEMs)",
+        short_name = "JBL Cinema Impact (Bass + Detail)",
+        filter = "lavfi=[bass=g=3.5:f=100,treble=g=2.5:f=10000]",
+    },
+}
 
+local function apply_audio_profile(chosen)
+    current_audio_profile = chosen.id
+    if chosen.filter == "" then
+        mp.commandv("af", "remove", "@vividex_audio")
+        mp.osd_message("Audio Profile: " .. chosen.short_name, 3)
+    else
+        mp.commandv("af", "set", "@vividex_audio:" .. chosen.filter)
+        mp.osd_message("Audio Profile: " .. chosen.short_name, 3)
+    end
+end
+
+mp.add_key_binding(nil, "select-audio-profile", function ()
     local items = {}
     local default_item = 1
 
-    for i, m in ipairs(modes) do
-        if m.id == current_crossfeed then
-            items[i] = "✔ " .. m.label
+    for i, p in ipairs(audio_profiles) do
+        if p.id == current_audio_profile then
+            items[i] = "✔ " .. p.label
             default_item = i
         else
-            items[i] = "   " .. m.label
+            items[i] = "   " .. p.label
         end
     end
 
     input.select({
-        prompt = "Select Headphone Spatial Crossfeed:",
+        prompt = "Select Cinema Audio Profile:",
         items = items,
         default_item = default_item,
         submit = function (id)
-            local chosen = modes[id]
-            current_crossfeed = chosen.id
-            if chosen.filter == "" then
-                mp.commandv("af", "remove", "@vividex_crossfeed")
-                mp.osd_message("Headphone Crossfeed: Disabled (Stereo)", 3)
-            else
-                mp.commandv("af", "set", "@vividex_crossfeed:" .. chosen.filter)
-                mp.osd_message("Headphone Crossfeed: " .. chosen.id:upper(), 3)
-            end
+            apply_audio_profile(audio_profiles[id])
         end,
     })
+end)
+
+mp.add_key_binding(nil, "cycle-audio-profile", function ()
+    local next_idx = 1
+    for i, p in ipairs(audio_profiles) do
+        if p.id == current_audio_profile then
+            next_idx = (i % #audio_profiles) + 1
+            break
+        end
+    end
+    apply_audio_profile(audio_profiles[next_idx])
+end)
+
+-- Backward compatibility aliases:
+mp.add_key_binding(nil, "select-crossfeed", function ()
+    mp.command("script-binding vividex_menu/select-audio-profile")
+end)
+mp.add_key_binding(nil, "cycle-crossfeed", function ()
+    mp.command("script-binding vividex_menu/cycle-audio-profile")
 end)
 
 
@@ -1002,30 +1044,6 @@ mp.add_key_binding(nil, "cycle-tone-mapping", function ()
     mp.osd_message("Tone-Mapping: " .. selected:upper(), 3)
 end)
 
-mp.add_key_binding(nil, "cycle-crossfeed", function ()
-    local modes = {
-        {id = "off", label = "Disabled (Stereo)", filter = ""},
-        {id = "default", label = "Bauer Default (700Hz, 4.5dB)", filter = "lavfi=[bs2b=profile=default]"},
-        {id = "cmoy", label = "Chu Moy (700Hz, 6.0dB)", filter = "lavfi=[bs2b=profile=cmoy]"},
-        {id = "jmeier", label = "Jan Meier (650Hz, 9.5dB)", filter = "lavfi=[bs2b=profile=jmeier]"},
-    }
-    local next_idx = 1
-    for i, m in ipairs(modes) do
-        if m.id == current_crossfeed then
-            next_idx = (i % #modes) + 1
-            break
-        end
-    end
-    local chosen = modes[next_idx]
-    current_crossfeed = chosen.id
-    if chosen.filter == "" then
-        mp.commandv("af", "remove", "@vividex_crossfeed")
-        mp.osd_message("Headphone Crossfeed: Disabled (Stereo)", 3)
-    else
-        mp.commandv("af", "set", "@vividex_crossfeed:" .. chosen.filter)
-        mp.osd_message("Headphone Crossfeed: " .. chosen.label, 3)
-    end
-end)
 mp.add_key_binding(nil, "menu", function ()
     local sub_track_count = 0
     local audio_track_count = 0
@@ -1069,7 +1087,7 @@ mp.add_key_binding(nil, "menu", function ()
         {"File info", "script-binding stats/display-page-5-toggle", mp.get_property("filename")},
         {"Tone-mapping curve", "script-binding vividex_menu/select-tone-mapping", true},
         {"HDR contrast recovery", "script-binding vividex_menu/select-contrast-recovery", true},
-        {"Headphone crossfeed", "script-binding vividex_menu/select-crossfeed", true},
+        {"Cinema audio profiles (N)", "script-binding vividex_menu/select-audio-profile", true},
         {"Dolby Vision & HDR info", "script-binding vividex_menu/select-dv-info", true},
         {"Video zoom & crop (E / Q)", "script-binding vividex_menu/select-zoom", true},
         {"Help", "script-binding stats/display-page-4-toggle", true},

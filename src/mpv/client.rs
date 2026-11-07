@@ -45,6 +45,11 @@ impl MpvClient {
         client.set_option("hdr-compute-peak", "no")?;
         client.set_option("framedrop", "vo")?;
         client.set_option("audio-client-name", "Vividex")?;
+        client.set_option("audio-format", "float")?;
+        client.set_option("audio-resample-filter-size", "32")?;
+        client.set_option("audio-resample-cutoff", "0.99")?;
+        client.set_option("volume-max", "200")?;
+        client.set_option("audio-pitch-correction", "yes")?;
         client.set_option("sub-auto", "fuzzy")?;
         client.set_option("sub-codepage", "auto")?;
 
@@ -126,6 +131,11 @@ impl MpvClient {
         let _ = client.command(&["keybind", "x", "add sub-delay 0.1"]);
         let _ = client.command(&["keybind", "Shift+Z", "add sub-scale 0.1"]);
         let _ = client.command(&["keybind", "Shift+X", "add sub-scale -0.1"]);
+
+        // Cinema Audio Enhancement Profile bindings
+        let _ = client.command(&["keybind", "n", "script-binding vividex_menu/cycle-audio-profile"]);
+        let _ = client.command(&["keybind", "Shift+N", "script-binding vividex_menu/select-audio-profile"]);
+        let _ = client.command(&["keybind", "c", "script-binding vividex_menu/cycle-audio-profile"]);
 
         Ok(client)
     }

@@ -230,9 +230,13 @@ impl VividexApp {
             let _ = self.client.command(&["script-binding", "vividex_menu/cycle-tone-mapping"]);
         }
 
-        // C: Cycle Headphone Spatial Crossfeed (Off -> Bauer Default -> Chu Moy -> Jan Meier)
-        if ctx.input(|i| i.key_pressed(Key::C)) {
-            let _ = self.client.command(&["script-binding", "vividex_menu/cycle-crossfeed"]);
+        // N or C: Cycle Cinema Audio Profiles (Pure -> Dialogue Boost -> Dynamic Normalizer -> JBL Cinema Impact)
+        if ctx.input(|i| i.key_pressed(Key::N) || i.key_pressed(Key::C)) {
+            if ctx.input(|i| i.modifiers.shift) {
+                let _ = self.client.command(&["script-binding", "vividex_menu/select-audio-profile"]);
+            } else {
+                let _ = self.client.command(&["script-binding", "vividex_menu/cycle-audio-profile"]);
+            }
         }
 
         // F or F11: Fullscreen toggle
