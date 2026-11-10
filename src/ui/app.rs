@@ -11,30 +11,36 @@ use std::time::{Duration, Instant};
 pub struct VividexApp {
     client: Arc<MpvClient>,
     render_ctx: Arc<Mutex<Option<MpvRenderContext>>>,
-    current_file: Option<PathBuf>,
-    pending_file: Option<PathBuf>,
+    current_media: Option<String>,
+    pending_media: Option<String>,
     fullscreen: bool,
     maximized: bool,
     last_title: String,
     last_mouse_pos: Option<(i32, i32)>,
     last_mouse_activity: Instant,
+    show_url_dialog: bool,
+    url_dialog_just_opened: bool,
+    url_input: String,
 }
 
 impl VividexApp {
-    pub fn new(initial_file: Option<PathBuf>) -> Result<Self, String> {
+    pub fn new(initial_target: Option<String>) -> Result<Self, String> {
         let client = Arc::new(MpvClient::new()?);
         let render_ctx = Arc::new(Mutex::new(None));
 
         Ok(Self {
             client,
             render_ctx,
-            current_file: None,
-            pending_file: initial_file,
+            current_media: None,
+            pending_media: initial_target,
             fullscreen: false,
             maximized: false,
             last_title: "Vividex".to_string(),
             last_mouse_pos: None,
             last_mouse_activity: Instant::now(),
+            show_url_dialog: false,
+            url_dialog_just_opened: false,
+            url_input: String::new(),
         })
     }
 
@@ -58,7 +64,7 @@ impl VividexApp {
             .add_filter("All Files", &["*"])
             .pick_file()
         {
-            self.load_media(path);
+            self.load_media(path.to_string_lossy().to_string());
         }
     }
 
@@ -96,21 +102,56 @@ impl VividexApp {
         }
     }
 
-    pub fn load_media(&mut self, path: PathBuf) {
-        if let Some(path_str) = path.to_str() {
-            // Save watch-later state of previously active video before loading new one
-            if !self.client.get_idle_active() {
-                let _ = self.client.command(&["write-watch-later-config"]);
+    pub fn load_media(&mut self, target: String) {
+        // Save watch-later state of previously active video before loading new one
+        if !self.client.get_idle_active() {
+            let _ = self.client.command(&["write-watch-later-config"]);
+        }
+        if let Err(e) = self.client.load_file(&target) {
+            eprintln!("[Vividex] Failed to load media '{}': {}", target, e);
+            let err_msg = format!("Failed to load media: {}", e);
+            let _ = self.client.command(&["show-text", &err_msg, "3000"]);
+        } else {
+            if target.starts_with("http://")
+                || target.starts_with("https://")
+                || target.starts_with("ytdl://")
+                || target.starts_with("rtmp://")
+                || target.starts_with("rtsp://")
+            {
+                let _ = self.client.command(&["show-text", "Connecting stream...", "3000"]);
             }
-            if let Err(e) = self.client.load_file(path_str) {
-                eprintln!("[Vividex] Failed to load file '{}': {}", path_str, e);
-            } else {
-                self.current_file = Some(path);
-            }
+            self.current_media = Some(target);
         }
     }
 
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
+        // If user is typing in an input box (e.g. URL dialog), do not trigger player single-key shortcuts
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+
+        // Global Paste (Ctrl+V): instantly play any copied video link
+        for event in &ctx.input(|i| i.raw.events.clone()) {
+            if let egui::Event::Paste(text) = event {
+                let trimmed = text.trim();
+                if trimmed.starts_with("http://")
+                    || trimmed.starts_with("https://")
+                    || trimmed.starts_with("ytdl://")
+                    || trimmed.starts_with("rtmp://")
+                    || trimmed.starts_with("rtsp://")
+                {
+                    self.load_media(trimmed.to_string());
+                    return;
+                }
+            }
+        }
+
+        // U: Open URL / stream dialog
+        if ctx.input(|i| i.key_pressed(Key::U)) && !self.show_url_dialog {
+            self.show_url_dialog = true;
+            self.url_dialog_just_opened = true;
+        }
+
         // Space: Toggle Play/Pause
         if ctx.input(|i| i.key_pressed(Key::Space)) {
             self.client.toggle_pause();
@@ -254,7 +295,7 @@ impl VividexApp {
         }
 
         // O: Open file dialog
-        if ctx.input(|i| i.key_pressed(Key::O)) {
+        if ctx.input(|i| i.key_pressed(Key::O)) && !self.show_url_dialog {
             self.open_file_dialog();
         }
 
@@ -288,6 +329,58 @@ impl VividexApp {
 
     fn render_idle_screen(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context) {
         let center = rect.center();
+
+        // If connecting to an online stream, show sleek glowing loading state
+        let is_stream = self.current_media.as_ref().map_or(false, |m| {
+            m.starts_with("http://")
+                || m.starts_with("https://")
+                || m.starts_with("ytdl://")
+                || m.starts_with("rtmp://")
+                || m.starts_with("rtsp://")
+        });
+
+        if is_stream {
+            let stream_url = self.current_media.clone().unwrap_or_default();
+            let domain = stream_url
+                .split("://")
+                .nth(1)
+                .and_then(|s| s.split('/').next())
+                .unwrap_or("web stream");
+
+            let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            child_ui.vertical_centered(|ui| {
+                ui.add_space(center.y - 70.0);
+                ui.label(
+                    egui::RichText::new("🌐  Connecting Stream...")
+                        .size(24.0)
+                        .strong()
+                        .color(Color32::from_rgb(96, 165, 250)),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(format!("Fetching hardware-accelerated video from {}", domain))
+                        .size(13.5)
+                        .color(Color32::from_rgb(148, 163, 184)),
+                );
+                ui.add_space(14.0);
+                let spinner_time = ctx.input(|i| i.time);
+                let dots = match (spinner_time * 2.5) as u64 % 4 {
+                    0 => ".  ",
+                    1 => ".. ",
+                    2 => "...",
+                    _ => "   ",
+                };
+                ui.label(
+                    egui::RichText::new(format!("Loading stream{}", dots))
+                        .size(12.5)
+                        .monospace()
+                        .color(Color32::from_rgb(100, 116, 139)),
+                );
+            });
+            ctx.request_repaint_after(Duration::from_millis(150));
+            return;
+        }
+
         let is_hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
 
         if is_hovering {
@@ -310,7 +403,7 @@ impl VividexApp {
                 );
                 ui.add_space(14.0);
                 ui.label(
-                    egui::RichText::new("Drop video to play immediately")
+                    egui::RichText::new("Drop video or stream link to play immediately")
                         .size(20.0)
                         .strong()
                         .color(Color32::from_rgb(240, 249, 255)),
@@ -320,7 +413,7 @@ impl VividexApp {
         }
 
         // Clean Glassmorphic Hero Card
-        let card_size = Vec2::new(450.0, 232.0);
+        let card_size = Vec2::new(470.0, 236.0);
         let card_rect = Rect::from_center_size(center, card_size);
 
         // Card background & subtle border
@@ -376,32 +469,56 @@ impl VividexApp {
             );
             ui.add_space(16.0);
 
-            // Sleek CTA Button
-            let btn = egui::Button::new(
-                egui::RichText::new("📂  Choose Video File")
-                    .size(13.0)
-                    .strong()
-                    .color(Color32::WHITE),
-            )
-            .fill(Color32::from_rgb(37, 99, 235))
-            .stroke(Stroke::new(1.0, Color32::from_rgb(59, 130, 246)))
-            .rounding(egui::Rounding::same(18.0))
-            .min_size(Vec2::new(210.0, 36.0));
+            // Sleek CTA Buttons: Choose File & Stream URL
+            ui.horizontal(|ui| {
+                ui.add_space(60.0);
 
-            let btn_response = ui.add(btn);
-            btn_bottom = btn_response.rect.max.y;
+                let btn_file = egui::Button::new(
+                    egui::RichText::new("📂  Choose File")
+                        .size(13.0)
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(Color32::from_rgb(37, 99, 235))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(59, 130, 246)))
+                .rounding(egui::Rounding::same(18.0))
+                .min_size(Vec2::new(150.0, 36.0));
 
-            if btn_response.clicked() {
-                self.open_file_dialog();
-            }
+                let resp_file = ui.add(btn_file);
+                btn_bottom = resp_file.rect.max.y;
+
+                if resp_file.clicked() {
+                    self.open_file_dialog();
+                }
+
+                ui.add_space(10.0);
+
+                let btn_url = egui::Button::new(
+                    egui::RichText::new("🌐  Stream URL")
+                        .size(13.0)
+                        .strong()
+                        .color(Color32::from_rgb(226, 232, 240)),
+                )
+                .fill(Color32::from_rgb(30, 41, 59))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(71, 85, 105)))
+                .rounding(egui::Rounding::same(18.0))
+                .min_size(Vec2::new(150.0, 36.0));
+
+                let resp_url = ui.add(btn_url);
+                if resp_url.clicked() {
+                    self.show_url_dialog = true;
+                    self.url_dialog_just_opened = true;
+                }
+            });
         });
 
         // 2. Mathematically pixel-perfect centered shortcut chips placed cleanly below button
         let chips = [
             ("O", "Open"),
-            ("Space", "Pause"),
+            ("Ctrl+V", "Paste"),
+            ("U", "Stream"),
             ("F", "Fullscreen"),
-            ("I", "Stats"),
+            ("Space", "Pause"),
         ];
 
         let font_badge = egui::FontId::proportional(10.5);
@@ -524,6 +641,9 @@ impl eframe::App for VividexApp {
                     if let Some(cmd) = args.first() {
                         if cmd == "vividex-open-subtitles" {
                             self.open_subtitle_dialog();
+                        } else if cmd == "vividex-open-url" {
+                            self.show_url_dialog = true;
+                            self.url_dialog_just_opened = true;
                         }
                     }
                 }
@@ -568,23 +688,33 @@ impl eframe::App for VividexApp {
         // Handle file drop onto player window
         let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
         if !dropped_files.is_empty() {
-            let mut video_path = None;
+            let mut video_target = None;
             let mut sub_path = None;
 
             for file in dropped_files {
                 if let Some(path) = file.path {
-                    if Self::is_subtitle_file(&path) {
+                    // Check if dragged file is a browser URL desktop shortcut
+                    if path.extension().and_then(|e| e.to_str()) == Some("desktop") {
+                        if let Ok(content) = std::fs::read_to_string(&path) {
+                            for line in content.lines() {
+                                if let Some(url) = line.strip_prefix("URL=") {
+                                    video_target = Some(url.trim().to_string());
+                                    break;
+                                }
+                            }
+                        }
+                    } else if Self::is_subtitle_file(&path) {
                         if sub_path.is_none() {
                             sub_path = Some(path);
                         }
-                    } else if video_path.is_none() {
-                        video_path = Some(path);
+                    } else if video_target.is_none() {
+                        video_target = Some(path.to_string_lossy().to_string());
                     }
                 }
             }
 
-            if let Some(v_path) = video_path {
-                self.load_media(v_path);
+            if let Some(target) = video_target {
+                self.load_media(target);
                 if let Some(s_path) = sub_path {
                     self.load_subtitle(s_path);
                 }
@@ -601,25 +731,28 @@ impl eframe::App for VividexApp {
             }
         }
 
-        // If render context is created and there is a pending file from CLI, load it now!
+        // If render context is created and there is a pending target from CLI, load it now!
         let has_render_ctx = {
             let guard = self.render_ctx.lock().unwrap();
             guard.is_some()
         };
         if has_render_ctx {
-            if let Some(path) = self.pending_file.take() {
-                self.load_media(path);
+            if let Some(target) = self.pending_media.take() {
+                self.load_media(target);
             }
         }
 
         // Dynamic window title matching native mpv
         let target_title = if let Some(title) = self.client.get_media_title() {
             title
-        } else if let Some(ref path) = self.current_file {
-            path.file_name().map_or_else(
-                || "Vividex".to_string(),
-                |n| n.to_string_lossy().to_string(),
-            )
+        } else if let Some(ref target) = self.current_media {
+            if target.starts_with("http://") || target.starts_with("https://") {
+                target.clone()
+            } else {
+                Path::new(target)
+                    .file_name()
+                    .map_or_else(|| "Vividex".to_string(), |n| n.to_string_lossy().to_string())
+            }
         } else {
             "Vividex".to_string()
         };
@@ -809,7 +942,7 @@ impl eframe::App for VividexApp {
                 });
 
                 // When idle / no media loaded: show modern, sleek glassmorphic idle screen
-                if self.current_file.is_none() || self.client.get_idle_active() {
+                if self.current_media.is_none() || self.client.get_idle_active() {
                     self.render_idle_screen(ui, rect, ctx);
                 } else if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
                     let banner_w = 340.0;
@@ -837,6 +970,95 @@ impl eframe::App for VividexApp {
                     );
                 }
             });
+
+        // Floating Modal: Stream Web Video Dialog
+        if self.show_url_dialog {
+            let mut should_close = false;
+            let mut submit_url = None;
+
+            egui::Window::new("🌐 Stream Web Video")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .fixed_size(egui::vec2(460.0, 160.0))
+                .frame(
+                    egui::Frame::window(&ctx.style())
+                        .fill(Color32::from_rgb(18, 22, 32))
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(59, 130, 246)))
+                        .rounding(10.0)
+                        .inner_margin(16.0),
+                )
+                .show(ctx, |ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Paste YouTube, Twitch, Vimeo, or direct video stream URL:")
+                                .size(13.0)
+                                .color(Color32::from_rgb(203, 213, 225)),
+                        );
+                        ui.add_space(8.0);
+
+                        let text_edit = egui::TextEdit::singleline(&mut self.url_input)
+                            .hint_text("https://www.youtube.com/watch?v=...")
+                            .desired_width(428.0)
+                            .font(egui::TextStyle::Monospace);
+                        let response = ui.add(text_edit);
+
+                        if self.url_dialog_just_opened {
+                            response.request_focus();
+                            self.url_dialog_just_opened = false;
+                        }
+
+                        ui.add_space(14.0);
+
+                        ui.horizontal(|ui| {
+                            let play_btn = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new("▶ Stream Video")
+                                        .size(13.0)
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                )
+                                .fill(Color32::from_rgb(37, 99, 235))
+                                .rounding(6.0)
+                                .min_size(egui::vec2(120.0, 32.0)),
+                            );
+
+                            let enter_pressed = ui.input(|i| i.key_pressed(Key::Enter));
+                            if play_btn.clicked() || enter_pressed {
+                                let trimmed = self.url_input.trim().to_string();
+                                if !trimmed.is_empty() {
+                                    submit_url = Some(trimmed);
+                                }
+                            }
+
+                            let cancel_btn = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new("Cancel")
+                                        .size(13.0)
+                                        .color(Color32::from_rgb(148, 163, 184)),
+                                )
+                                .fill(Color32::from_rgb(30, 41, 59))
+                                .rounding(6.0)
+                                .min_size(egui::vec2(80.0, 32.0)),
+                            );
+
+                            let esc_pressed = ui.input(|i| i.key_pressed(Key::Escape));
+                            if cancel_btn.clicked() || esc_pressed {
+                                should_close = true;
+                            }
+                        });
+                    });
+                });
+
+            if let Some(url) = submit_url {
+                self.load_media(url);
+                self.url_input.clear();
+                self.show_url_dialog = false;
+            } else if should_close {
+                self.url_input.clear();
+                self.show_url_dialog = false;
+            }
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&glow::Context>) {

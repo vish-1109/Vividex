@@ -53,6 +53,10 @@ impl MpvClient {
         client.set_option("sub-auto", "fuzzy")?;
         client.set_option("sub-codepage", "auto")?;
 
+        // Online streaming & yt-dlp integration
+        client.set_option("ytdl", "yes")?;
+        client.set_option("ytdl-format", "bestvideo[height<=?1080]+bestaudio/best")?;
+
         // Automatic resume playback (save position, audio track, and subtitle state on quit)
         let state_dir = std::env::var("XDG_STATE_HOME")
             .map(std::path::PathBuf::from)
@@ -152,6 +156,10 @@ impl MpvClient {
         let _ = client.command(&["keybind", "x", "add sub-delay 0.1"]);
         let _ = client.command(&["keybind", "Shift+Z", "add sub-scale 0.1"]);
         let _ = client.command(&["keybind", "Shift+X", "add sub-scale -0.1"]);
+
+        // Online streaming URL prompt bindings
+        let _ = client.command(&["keybind", "u", "script-message vividex-open-url"]);
+        let _ = client.command(&["keybind", "U", "script-message vividex-open-url"]);
 
         // Cinema Audio Enhancement Profile bindings
         let _ = client.command(&["keybind", "n", "script-binding vividex_menu/cycle-audio-profile"]);

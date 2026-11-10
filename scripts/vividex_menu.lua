@@ -959,6 +959,47 @@ mp.add_key_binding(nil, "select-zoom", function ()
         end,
     })
 end)
+
+mp.add_key_binding(nil, "open-url-dialog", function ()
+    mp.commandv("script-message", "vividex-open-url")
+end)
+
+mp.add_key_binding(nil, "select-ytdl-quality", function ()
+    local formats = {
+        {name = "bestvideo[height<=?1080]+bestaudio/best", label = "1080p FHD (Recommended: 60fps & best audio)"},
+        {name = "bestvideo[height<=?720]+bestaudio/best", label = "720p HD (Low power & smooth playback)"},
+        {name = "bestvideo[height<=?1440]+bestaudio/best", label = "1440p 2K QHD (Crisp detail)"},
+        {name = "bestvideo+bestaudio/best", label = "Maximum Available (4K / 8K Uncapped)"},
+        {name = "bestvideo[height<=?480]+bestaudio/best", label = "480p SD (Data Saver)"},
+        {name = "bestaudio/best", label = "Audio Only (Podcasts & Music)"},
+    }
+
+    local current_fmt = mp.get_property("ytdl-format", "bestvideo[height<=?1080]+bestaudio/best")
+    local items = {}
+    local default_item = 1
+
+    for i, f in ipairs(formats) do
+        if f.name == current_fmt then
+            items[i] = "✔ " .. f.label
+            default_item = i
+        else
+            items[i] = "   " .. f.label
+        end
+    end
+
+    input.select({
+        prompt = "Select Stream Video Quality:",
+        items = items,
+        default_item = default_item,
+        submit = function (id)
+            local selected = formats[id].name
+            mp.set_property("ytdl-format", selected)
+            local short_label = formats[id].label:match("^([^%(]+)") or formats[id].label
+            mp.osd_message("Stream Quality: " .. short_label, 3)
+        end,
+    })
+end)
+
 mp.add_key_binding(nil, "select-dv-info", function ()
     local vp = mp.get_property_native("video-params")
     if not vp then
@@ -1085,6 +1126,8 @@ mp.add_key_binding(nil, "menu", function ()
         {"Watch later", "script-binding vividex_menu/select-watch-later", true},
         {"Stats for nerds", "script-binding stats/display-page-1-toggle", true},
         {"File info", "script-binding stats/display-page-5-toggle", mp.get_property("filename")},
+        {"Stream online video... (U)", "script-binding vividex_menu/open-url-dialog", true},
+        {"Stream video quality", "script-binding vividex_menu/select-ytdl-quality", true},
         {"Tone-mapping curve", "script-binding vividex_menu/select-tone-mapping", true},
         {"HDR contrast recovery", "script-binding vividex_menu/select-contrast-recovery", true},
         {"Cinema audio profiles (N)", "script-binding vividex_menu/select-audio-profile", true},
