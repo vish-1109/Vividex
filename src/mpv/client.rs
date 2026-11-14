@@ -14,10 +14,21 @@ unsafe impl Send for MpvClient {}
 unsafe impl Sync for MpvClient {}
 
 #[derive(Debug, Clone)]
+pub enum PropertyValue {
+    Flag(bool),
+    Double(f64),
+    Str(String),
+    Unavailable,
+}
+
+#[derive(Debug, Clone)]
 pub enum MpvEvent {
     Shutdown,
+    StartFile,
     FileLoaded,
+    EndFile,
     ClientMessage(Vec<String>),
+    PropertyChange { name: String, value: PropertyValue },
     Other(mpv_event_id),
 }
 
@@ -169,11 +180,26 @@ impl MpvClient {
         let _ = client.command(&["keybind", "Shift+N", "script-binding vividex_menu/select-audio-profile"]);
         let _ = client.command(&["keybind", "c", "script-binding vividex_menu/cycle-audio-profile"]);
 
+        let _ = client.observe_property("pause", MPV_FORMAT_FLAG);
+        let _ = client.observe_property("idle-active", MPV_FORMAT_FLAG);
+        let _ = client.observe_property("fullscreen", MPV_FORMAT_FLAG);
+        let _ = client.observe_property("media-title", MPV_FORMAT_STRING);
+
         Ok(client)
     }
 
     pub fn raw_handle(&self) -> *mut mpv_handle {
         self.handle
+    }
+
+    pub fn observe_property(&self, name: &str, format: mpv_format) -> Result<(), String> {
+        let c_name = CString::new(name).map_err(|e| e.to_string())?;
+        let res = unsafe { mpv_observe_property(self.handle, 0, c_name.as_ptr(), format) };
+        if res < 0 {
+            Err(format!("mpv_observe_property('{}') failed: {}", name, res))
+        } else {
+            Ok(())
+        }
     }
 
     pub fn set_option(&self, name: &str, value: &str) -> Result<(), String> {
@@ -429,8 +455,48 @@ impl MpvClient {
             }
             if id == MPV_EVENT_SHUTDOWN {
                 events.push(MpvEvent::Shutdown);
+            } else if id == MPV_EVENT_START_FILE {
+                events.push(MpvEvent::StartFile);
             } else if id == MPV_EVENT_FILE_LOADED {
                 events.push(MpvEvent::FileLoaded);
+            } else if id == MPV_EVENT_END_FILE {
+                events.push(MpvEvent::EndFile);
+            } else if id == MPV_EVENT_PROPERTY_CHANGE {
+                let data = unsafe { (*event).data };
+                if !data.is_null() {
+                    let prop = unsafe { &*(data as *const mpv_event_property) };
+                    if !prop.name.is_null() {
+                        let name = unsafe { CStr::from_ptr(prop.name) }
+                            .to_string_lossy()
+                            .into_owned();
+                        let value = if prop.data.is_null() {
+                            PropertyValue::Unavailable
+                        } else {
+                            match prop.format {
+                                MPV_FORMAT_FLAG => {
+                                    PropertyValue::Flag(unsafe { *(prop.data as *const i32) } != 0)
+                                }
+                                MPV_FORMAT_DOUBLE => {
+                                    PropertyValue::Double(unsafe { *(prop.data as *const f64) })
+                                }
+                                MPV_FORMAT_STRING => {
+                                    let str_ptr =
+                                        unsafe { *(prop.data as *const *const std::os::raw::c_char) };
+                                    if str_ptr.is_null() {
+                                        PropertyValue::Unavailable
+                                    } else {
+                                        let s = unsafe { CStr::from_ptr(str_ptr) }
+                                            .to_string_lossy()
+                                            .into_owned();
+                                        PropertyValue::Str(s)
+                                    }
+                                }
+                                _ => PropertyValue::Unavailable,
+                            }
+                        };
+                        events.push(MpvEvent::PropertyChange { name, value });
+                    }
+                }
             } else if id == MPV_EVENT_CLIENT_MESSAGE {
                 let data = unsafe { (*event).data };
                 if !data.is_null() {
