@@ -42,6 +42,7 @@ pub struct VividexApp {
     show_url_dialog: bool,
     url_dialog_just_opened: bool,
     url_input: String,
+    theme_applied: bool,
 }
 
 impl VividexApp {
@@ -82,6 +83,7 @@ impl VividexApp {
             show_url_dialog: false,
             url_dialog_just_opened: false,
             url_input: String::new(),
+            theme_applied: false,
         })
     }
 
@@ -646,8 +648,11 @@ impl VividexApp {
 
 impl eframe::App for VividexApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Enforce Graphite dark theme styling
-        GraphiteTheme::apply(ctx);
+        // Enforce Graphite dark theme styling once
+        if !self.theme_applied {
+            GraphiteTheme::apply(ctx);
+            self.theme_applied = true;
+        }
 
         // Handle mpv keyboard shortcuts
         self.handle_keyboard_shortcuts(ctx);
