@@ -10,13 +10,9 @@ APPS_DIR="${HOME}/.local/share/applications"
 ICONS_BASE="${HOME}/.local/share/icons/hicolor"
 PIXMAPS_DIR="${HOME}/.local/share/pixmaps"
 
-# 1. Build release binary if needed
-if [ ! -f "${SCRIPT_DIR}/target/release/vividex" ]; then
-    echo "[1/5] Building release binary..."
-    cargo build --release --manifest-path "${SCRIPT_DIR}/Cargo.toml"
-else
-    echo "[1/5] Release binary already built."
-fi
+# 1. Build release binary
+echo "[1/5] Building release binary..."
+cargo build --release --manifest-path "${SCRIPT_DIR}/Cargo.toml"
 
 # 2. Install executable binary to ~/.local/bin
 mkdir -p "${BIN_DIR}"
