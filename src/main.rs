@@ -19,12 +19,7 @@ fn main() -> eframe::Result<()> {
 
     let initial_target = if args.len() > 1 {
         let arg = &args[1];
-        if arg.starts_with("http://")
-            || arg.starts_with("https://")
-            || arg.starts_with("ytdl://")
-            || arg.starts_with("rtmp://")
-            || arg.starts_with("rtsp://")
-        {
+        if crate::ui::app::is_network_stream(arg) {
             Some(arg.clone())
         } else {
             let p = PathBuf::from(arg);

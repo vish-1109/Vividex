@@ -17,6 +17,12 @@ pub enum PlaybackState {
     Eof,
 }
 
+pub fn is_network_stream(s: &str) -> bool {
+    s.starts_with("http://") || s.starts_with("https://")
+        || s.starts_with("ytdl://") || s.starts_with("rtmp://")
+        || s.starts_with("rtsp://")
+}
+
 pub struct VividexApp {
     client: Arc<MpvClient>,
     render_ctx: Arc<Mutex<Option<MpvRenderContext>>>,
@@ -143,12 +149,7 @@ impl VividexApp {
             let err_msg = format!("Failed to load media: {}", e);
             let _ = self.client.command(&["show-text", &err_msg, "3000"]);
         } else {
-            if target.starts_with("http://")
-                || target.starts_with("https://")
-                || target.starts_with("ytdl://")
-                || target.starts_with("rtmp://")
-                || target.starts_with("rtsp://")
-            {
+            if is_network_stream(&target) {
                 let _ = self.client.command(&["show-text", "Connecting stream...", "3000"]);
             }
             self.current_media = Some(target);
@@ -165,12 +166,7 @@ impl VividexApp {
         for event in &ctx.input(|i| i.raw.events.clone()) {
             if let egui::Event::Paste(text) = event {
                 let trimmed = text.trim();
-                if trimmed.starts_with("http://")
-                    || trimmed.starts_with("https://")
-                    || trimmed.starts_with("ytdl://")
-                    || trimmed.starts_with("rtmp://")
-                    || trimmed.starts_with("rtsp://")
-                {
+                if is_network_stream(trimmed) {
                     self.load_media(trimmed.to_string());
                     return;
                 }
@@ -361,13 +357,7 @@ impl VividexApp {
         let center = rect.center();
 
         // If connecting to an online stream, show sleek glowing loading state
-        let is_stream = self.current_media.as_ref().map_or(false, |m| {
-            m.starts_with("http://")
-                || m.starts_with("https://")
-                || m.starts_with("ytdl://")
-                || m.starts_with("rtmp://")
-                || m.starts_with("rtsp://")
-        });
+        let is_stream = self.current_media.as_ref().map_or(false, |m| is_network_stream(m));
 
         if is_stream {
             let stream_url = self.current_media.clone().unwrap_or_default();
@@ -814,7 +804,7 @@ impl eframe::App for VividexApp {
         let target_title = if let Some(title) = self.observed_title.clone() {
             title
         } else if let Some(ref target) = self.current_media {
-            if target.starts_with("http://") || target.starts_with("https://") {
+            if is_network_stream(target) {
                 target.clone()
             } else {
                 Path::new(target)
@@ -1013,13 +1003,7 @@ impl eframe::App for VividexApp {
                 if self.state == PlaybackState::Idle {
                     self.render_idle_screen(ui, rect, ctx);
                 } else if self.state == PlaybackState::Loading {
-                    let is_stream = self.current_media.as_ref().map_or(false, |m| {
-                        m.starts_with("http://")
-                            || m.starts_with("https://")
-                            || m.starts_with("ytdl://")
-                            || m.starts_with("rtmp://")
-                            || m.starts_with("rtsp://")
-                    });
+                    let is_stream = self.current_media.as_ref().map_or(false, |m| is_network_stream(m));
                     if is_stream {
                         self.render_idle_screen(ui, rect, ctx);
                     } else {
