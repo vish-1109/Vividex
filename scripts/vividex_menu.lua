@@ -404,7 +404,7 @@ mp.add_key_binding(nil, "select-subtitle-line", function ()
                                    or sub["external-filename"]
     end
 
-    local r = mp.command_native({
+    local cmd = {
         name = "subprocess",
         capture_stdout = true,
         args = sub.external
@@ -413,49 +413,56 @@ mp.add_key_binding(nil, "select-subtitle-line", function ()
             or {"ffmpeg", "-loglevel", "error", "-i", mp.get_property("path"),
                 "-map", "s:" .. sub["id"] - 1, "-f", "lrc", "-map_metadata",
                 "-1", "-fflags", "+bitexact", "-"}
-    })
+    }
 
-    if r.error_string == "init" then
-        show_error("Failed to extract subtitles: ffmpeg not found.")
-        return
-    elseif r.status ~= 0 then
-        show_error("Failed to extract subtitles.")
-        return
-    end
-
-    local sub_lines = {}
-    local sub_times = {}
-    local default_item
-    local delay = mp.get_property_native("sub-delay")
-    local time_pos = mp.get_property_native("time-pos") - delay
-    local duration = mp.get_property_native("duration", math.huge)
-
-    -- Strip HTML and ASS tags.
-    for line in r.stdout:gsub("<.->", ""):gsub("{\\.-}", ""):gmatch("[^\n]+") do
-        -- ffmpeg outputs LRCs with minutes > 60 instead of adding hours.
-        sub_times[#sub_times + 1] = line:match("%d+") * 60 + line:match(":([%d%.]*)")
-        sub_lines[#sub_lines + 1] = format_time(sub_times[#sub_times], duration) ..
-                                    " " .. line:gsub(".*]", "", 1)
-
-        if sub_times[#sub_times] <= time_pos then
-            default_item = #sub_times
+    mp.command_native_async(cmd, function (success, r, error)
+        if not success then
+            show_error("Failed to extract subtitles.")
+            return
         end
-    end
 
-    input.select({
-        prompt = "Select a line to seek to:",
-        items = sub_lines,
-        default_item = default_item,
-        submit = function (index)
-            -- Add an offset to seek to the correct line while paused without a
-            -- video track.
-            if mp.get_property_native("current-tracks/video/image") ~= false then
-                delay = delay + 0.1
+        if r.error_string == "init" then
+            show_error("Failed to extract subtitles: ffmpeg not found.")
+            return
+        elseif r.status ~= 0 then
+            show_error("Failed to extract subtitles.")
+            return
+        end
+
+        local sub_lines = {}
+        local sub_times = {}
+        local default_item
+        local delay = mp.get_property_native("sub-delay") or 0
+        local time_pos = (mp.get_property_native("time-pos") or 0) - delay
+        local duration = mp.get_property_native("duration", math.huge)
+
+        -- Strip HTML and ASS tags.
+        for line in (r.stdout or ""):gsub("<.->", ""):gsub("{\\.-}", ""):gmatch("[^\n]+") do
+            -- ffmpeg outputs LRCs with minutes > 60 instead of adding hours.
+            sub_times[#sub_times + 1] = line:match("%d+") * 60 + line:match(":([%d%.]*)")
+            sub_lines[#sub_lines + 1] = format_time(sub_times[#sub_times], duration) ..
+                                        " " .. line:gsub(".*]", "", 1)
+
+            if sub_times[#sub_times] <= time_pos then
+                default_item = #sub_times
             end
+        end
 
-            mp.commandv("seek", sub_times[index] + delay, "absolute")
-        end,
-    })
+        input.select({
+            prompt = "Select a line to seek to:",
+            items = sub_lines,
+            default_item = default_item,
+            submit = function (index)
+                -- Add an offset to seek to the correct line while paused without a
+                -- video track.
+                if mp.get_property_native("current-tracks/video/image") ~= false then
+                    delay = delay + 0.1
+                end
+
+                mp.commandv("seek", sub_times[index] + delay, "absolute")
+            end,
+        })
+    end)
 end)
 
 mp.add_key_binding(nil, "select-audio-device", function ()
