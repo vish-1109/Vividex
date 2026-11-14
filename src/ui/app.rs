@@ -681,6 +681,7 @@ impl eframe::App for VividexApp {
                         ("idle-active", PropertyValue::Flag(v)) => {
                             if v {
                                 self.state = PlaybackState::Idle;
+                                self.current_media = None;
                             }
                         }
                         ("media-title", value) => {
