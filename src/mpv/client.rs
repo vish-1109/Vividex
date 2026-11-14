@@ -16,6 +16,7 @@ unsafe impl Sync for MpvClient {}
 #[derive(Debug, Clone)]
 pub enum MpvEvent {
     Shutdown,
+    FileLoaded,
     ClientMessage(Vec<String>),
     Other(mpv_event_id),
 }
@@ -72,6 +73,7 @@ impl MpvClient {
             let _ = client.set_option("watch-later-directory", state_str);
         }
         client.set_option("save-position-on-quit", "yes")?;
+        client.set_option("write-filename-in-watch-later-config", "yes")?;
 
         // Enable mpv native On-Screen Controller (OSC) with integrated window controls
         client.set_option("border", "no")?;
@@ -102,14 +104,11 @@ impl MpvClient {
         client.set_option("demuxer-max-back-bytes", "150M")?; // Instant back-seeking cache
         client.set_option("video-timing-offset", "0")?; // Non-blocking render presentation
 
-        // Enable IPC socket for test harness and automation
+        // Enable IPC socket for test harness and automation (per-instance PID)
+        let sock_name = format!("vividex_mpv_{}.sock", std::process::id());
         let sock_path = std::env::var("XDG_RUNTIME_DIR")
-            .map(|r| std::path::PathBuf::from(r).join("vividex_mpv.sock"))
-            .unwrap_or_else(|_| {
-                std::env::current_dir()
-                    .map(|d| d.join(".vividex_mpv.sock"))
-                    .unwrap_or_else(|_| std::path::PathBuf::from("/tmp/vividex_mpv.sock"))
-            });
+            .map(|r| std::path::PathBuf::from(r).join(&sock_name))
+            .unwrap_or_else(|_| std::env::temp_dir().join(&sock_name));
         let _ = std::fs::remove_file(&sock_path);
         if let Some(sock_str) = sock_path.to_str() {
             let _ = client.set_option("input-ipc-server", sock_str);
@@ -430,6 +429,8 @@ impl MpvClient {
             }
             if id == MPV_EVENT_SHUTDOWN {
                 events.push(MpvEvent::Shutdown);
+            } else if id == MPV_EVENT_FILE_LOADED {
+                events.push(MpvEvent::FileLoaded);
             } else if id == MPV_EVENT_CLIENT_MESSAGE {
                 let data = unsafe { (*event).data };
                 if !data.is_null() {

@@ -46,7 +46,7 @@ impl VividexApp {
 
     pub fn is_subtitle_file(path: &Path) -> bool {
         static SUB_EXTS: &[&str] = &[
-            "srt", "ass", "ssa", "sub", "vtt", "idx", "sup", "smi", "sami", "rt", "txt", "lrc",
+            "srt", "ass", "ssa", "sub", "vtt", "idx", "sup", "smi", "sami", "rt", "lrc",
         ];
         path.extension()
             .and_then(|ext| ext.to_str())
@@ -636,6 +636,9 @@ impl eframe::App for VividexApp {
                     let _ = self.client.command(&["write-watch-later-config"]);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     return;
+                }
+                MpvEvent::FileLoaded => {
+                    // Deferred event hook for media readiness (e.g. pending subtitle attachment)
                 }
                 MpvEvent::ClientMessage(args) => {
                     if let Some(cmd) = args.first() {
