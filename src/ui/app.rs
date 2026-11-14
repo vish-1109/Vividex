@@ -41,6 +41,20 @@ impl VividexApp {
         let client = Arc::new(MpvClient::new()?);
         let render_ctx = Arc::new(Mutex::new(None));
 
+        let settings = crate::config::load();
+        let key_map = [
+            ("volume", "volume"),
+            ("mute", "mute"),
+            ("video_zoom", "video-zoom"),
+            ("sub_scale", "sub-scale"),
+            ("sub_pos", "sub-pos"),
+        ];
+        for (conf_key, prop_name) in key_map {
+            if let Some(val) = settings.get(conf_key) {
+                let _ = client.set_property_string(prop_name, val);
+            }
+        }
+
         Ok(Self {
             client,
             render_ctx,
@@ -1136,6 +1150,15 @@ impl eframe::App for VividexApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&glow::Context>) {
+        let pairs = [
+            ("volume", format!("{:.3}", self.client.get_property_f64("volume").unwrap_or(100.0))),
+            ("mute", if self.client.get_property_bool("mute") { "1".into() } else { "0".into() }),
+            ("video_zoom", format!("{:.3}", self.client.get_property_f64("video-zoom").unwrap_or(0.0))),
+            ("sub_scale", format!("{:.3}", self.client.get_property_f64("sub-scale").unwrap_or(1.0))),
+            ("sub_pos", self.client.get_property_i64("sub-pos").unwrap_or(100).to_string()),
+        ];
+        let _ = crate::config::save(&pairs);
+
         let _ = self.client.command(&["write-watch-later-config"]);
         {
             let mut guard = self.render_ctx.lock().unwrap();
