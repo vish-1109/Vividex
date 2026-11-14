@@ -459,7 +459,7 @@ mp.add_key_binding(nil, "select-subtitle-line", function ()
 end)
 
 mp.add_key_binding(nil, "select-audio-device", function ()
-    local devices = mp.get_property_native("audio-device-list")
+    local devices = mp.get_property_native("audio-device-list") or {}
     local items = {}
     -- This is only useful if an --audio-device has been explicitly set,
     -- otherwise its value is just auto and there is no current-audio-device
@@ -596,7 +596,10 @@ mp.add_key_binding(nil, "select-watch-later", function ()
         if file_handle then
             local line = file_handle:read()
             if line and line ~= "# redirect entry" and line:find("^#") then
-                files[#files + 1] = {line:sub(3), utils.file_info(watch_later_file).mtime}
+                local info = utils.file_info(watch_later_file)
+                if info then
+                    files[#files + 1] = {line:sub(3), info.mtime}
+                end
             end
             file_handle:close()
         end
@@ -822,14 +825,6 @@ mp.add_key_binding(nil, "cycle-audio-profile", function ()
     apply_audio_profile(audio_profiles[next_idx])
 end)
 
--- Backward compatibility aliases:
-mp.add_key_binding(nil, "select-crossfeed", function ()
-    mp.command("script-binding vividex_menu/select-audio-profile")
-end)
-mp.add_key_binding(nil, "cycle-crossfeed", function ()
-    mp.command("script-binding vividex_menu/cycle-audio-profile")
-end)
-
 
 mp.add_key_binding(nil, "select-contrast-recovery", function ()
     local levels = {
@@ -867,7 +862,7 @@ end)
 
 local function update_zoom(delta_scale)
     local cur_zoom = mp.get_property_number("video-zoom", 0.0)
-    local cur_scale = math.pow(2.0, cur_zoom)
+    local cur_scale = (2.0 ^ cur_zoom)
     
     local new_scale
     if delta_scale == 0 then
@@ -923,7 +918,7 @@ mp.add_key_binding(nil, "select-zoom", function ()
     }
 
     local cur_zoom = mp.get_property_number("video-zoom", 0.0)
-    local cur_scale = math.pow(2.0, cur_zoom)
+    local cur_scale = (2.0 ^ cur_zoom)
     local items = {}
     local default_item = 1
 
@@ -1117,7 +1112,7 @@ mp.add_key_binding(nil, "menu", function ()
         {"Subtitle lines", "script-binding vividex_menu/select-subtitle-line", text_sub_selected},
         {"Audio tracks", "script-binding vividex_menu/select-aid", audio_track_count > 1},
         {"Video tracks", "script-binding vividex_menu/select-vid", video_track_count > 1},
-        {"Chapters", "script-binding vividex_menu/select-chapter", mp.get_property("chapter")},
+        {"Chapters", "script-binding vividex_menu/select-chapter", mp.get_property_native("chapter-list/count", 0) > 0},
         {is_disc and "Titles" or "Editions", "script-binding vividex_menu/select-edition",
          mp.get_property_native("edition-list/count", 0) > 1},
         {"Audio devices", "script-binding vividex_menu/select-audio-device", audio_track_count > 0},
