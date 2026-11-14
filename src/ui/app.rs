@@ -680,9 +680,8 @@ impl eframe::App for VividexApp {
         if needs_repaint {
             ctx.request_repaint();
         } else if !self.client.get_idle_active() && !self.client.get_paused() {
-            // Video is playing, but no new frame was decoded this cycle.
-            // Sleep 1ms to yield the CPU and prevent busy-spinning against the 75Hz display refresh.
-            std::thread::sleep(Duration::from_millis(1));
+            // Non-blocking timer check: wakes up immediately on mpv callback without sleeping the thread
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
 
         // Handle file drop onto player window

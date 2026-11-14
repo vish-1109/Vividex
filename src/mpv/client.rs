@@ -44,7 +44,9 @@ impl MpvClient {
         client.set_option("tone-mapping", "mobius")?;
         client.set_option("hdr-compute-peak", "no")?;
         client.set_option("framedrop", "vo")?;
+        client.set_option("ao", "pipewire,pulse,alsa")?;
         client.set_option("audio-client-name", "Vividex")?;
+        client.set_option("audio-channels", "stereo")?;
         client.set_option("audio-format", "float")?;
         client.set_option("audio-resample-filter-size", "32")?;
         client.set_option("audio-resample-cutoff", "0.99")?;
@@ -90,12 +92,14 @@ impl MpvClient {
         client.set_option("linear-downscaling", "no")?; // Eliminate linear-light conversion shader pass
         client.set_option("sigmoid-upscaling", "no")?;   // Eliminate sigmoidal shader pass
         client.set_option("correct-downscaling", "no")?; // Eliminate texture sampling loop overhead
-        client.set_option("vd-lavc-threads", "4")?;   // Explicitly pin all 4 Haswell physical cores
+        client.set_option("vd-lavc-threads", "4")?;   // Exactly match 4 Haswell physical cores (avoids starving audio thread)
         client.set_option("vd-lavc-dr", "yes")?;      // Direct rendering (zero-copy decoder buffers)
         client.set_option("vd-lavc-fast", "yes")?;    // Vectorized AVX2 SIMD acceleration in libavcodec
-        client.set_option("demuxer-max-bytes", "512M")?; // 512MB RAM read-ahead buffer
-        client.set_option("demuxer-readahead-secs", "30")?; // Pre-buffer 30 seconds ahead in RAM
-        client.set_option("demuxer-max-back-bytes", "100M")?; // Instant back-seeking cache
+        client.set_option("vd-lavc-skiploopfilter", "nonref")?; // Skip heavy deblocking/SAO on non-reference B-frames during bitrate peaks
+        client.set_option("vd-lavc-framedrop", "nonref")?;      // Instant catch-up on non-reference frames if a burst exceeds frame deadline
+        client.set_option("demuxer-max-bytes", "1024M")?; // 1GB RAM read-ahead buffer (uses available 19GB RAM)
+        client.set_option("demuxer-readahead-secs", "60")?; // Pre-buffer 60 seconds ahead in RAM
+        client.set_option("demuxer-max-back-bytes", "150M")?; // Instant back-seeking cache
         client.set_option("video-timing-offset", "0")?; // Non-blocking render presentation
 
         // Enable IPC socket for test harness and automation
@@ -216,7 +220,9 @@ impl MpvClient {
     }
 
     pub fn load_file(&self, path: &str) -> Result<(), String> {
-        self.command(&["loadfile", path, "replace"])
+        let res = self.command(&["loadfile", path, "replace"]);
+        let _ = self.set_property_bool("ao-mute", false);
+        res
     }
 
     pub fn play(&self) {
@@ -294,6 +300,18 @@ impl MpvClient {
             Some(val)
         } else {
             None
+        }
+    }
+
+    pub fn get_property_string(&self, name: &str) -> Option<String> {
+        let c_name = CString::new(name).ok()?;
+        let c_val = unsafe { mpv_get_property_string(self.handle, c_name.as_ptr()) };
+        if c_val.is_null() {
+            None
+        } else {
+            let res = unsafe { CStr::from_ptr(c_val).to_string_lossy().into_owned() };
+            unsafe { mpv_free(c_val as *mut c_void) };
+            Some(res)
         }
     }
 
@@ -444,5 +462,23 @@ impl Drop for MpvClient {
             }
             self.handle = ptr::null_mut();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mpv_client_initialization() {
+        let client = MpvClient::new();
+        assert!(client.is_ok(), "MpvClient::new() failed: {:?}", client.err());
+    }
+
+    #[test]
+    fn test_mpv_audio_options() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        assert_eq!(client.get_property_string("audio-channels"), Some("stereo".to_string()));
+        assert_eq!(client.get_property_string("audio-format"), Some("float".to_string()));
     }
 }
