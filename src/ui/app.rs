@@ -771,6 +771,12 @@ impl eframe::App for VividexApp {
                         if sub_path.is_none() {
                             sub_path = Some(path);
                         }
+                    } else if path.extension().and_then(|e| e.to_str()) == Some("txt")
+                        && self.state != PlaybackState::Idle
+                    {
+                        if sub_path.is_none() {
+                            sub_path = Some(path);
+                        }
                     } else if video_target.is_none() {
                         video_target = Some(path.to_string_lossy().to_string());
                     }

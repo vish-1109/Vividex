@@ -53,13 +53,7 @@ fn main() -> eframe::Result<()> {
         "Vividex",
         native_options,
         Box::new(move |_cc| {
-            let app = match VividexApp::new(initial_target) {
-                Ok(app) => app,
-                Err(err) => {
-                    eprintln!("[Vividex] Failed to initialize playback engine: {}", err);
-                    panic!("Initialization error: {}", err);
-                }
-            };
+            let app = VividexApp::new(initial_target)?;
             Ok(Box::new(app))
         }),
     )
