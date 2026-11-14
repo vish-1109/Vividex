@@ -24,7 +24,6 @@ pub struct VividexApp {
     pending_media: Option<String>,
     state: PlaybackState,
     mpv_paused: bool,
-    idle_active: bool,
     observed_title: Option<String>,
     pending_subtitle: Option<PathBuf>,
     fullscreen: bool,
@@ -49,7 +48,6 @@ impl VividexApp {
             pending_media: initial_target,
             state: PlaybackState::Idle,
             mpv_paused: false,
-            idle_active: true,
             observed_title: None,
             pending_subtitle: None,
             fullscreen: false,
@@ -681,8 +679,7 @@ impl eframe::App for VividexApp {
                             }
                         }
                         ("idle-active", PropertyValue::Flag(v)) => {
-                            self.idle_active = v;
-                            if v && self.state != PlaybackState::Eof {
+                            if v {
                                 self.state = PlaybackState::Idle;
                             }
                         }
