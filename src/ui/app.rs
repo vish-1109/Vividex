@@ -1,6 +1,6 @@
 //! Top-level Vividex application implementing the pure minimal mpv-native UI.
 
-use crate::mpv::{MpvClient, MpvEvent, MpvRenderContext};
+use crate::mpv::{MpvClient, MpvEvent, MpvRenderContext, PropertyValue};
 use crate::ui::theme::GraphiteTheme;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use glow::HasContext;
@@ -8,11 +8,25 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackState {
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+    Eof,
+}
+
 pub struct VividexApp {
     client: Arc<MpvClient>,
     render_ctx: Arc<Mutex<Option<MpvRenderContext>>>,
     current_media: Option<String>,
     pending_media: Option<String>,
+    state: PlaybackState,
+    mpv_paused: bool,
+    idle_active: bool,
+    observed_title: Option<String>,
+    pending_subtitle: Option<PathBuf>,
     fullscreen: bool,
     maximized: bool,
     last_title: String,
@@ -33,6 +47,11 @@ impl VividexApp {
             render_ctx,
             current_media: None,
             pending_media: initial_target,
+            state: PlaybackState::Idle,
+            mpv_paused: false,
+            idle_active: true,
+            observed_title: None,
+            pending_subtitle: None,
             fullscreen: false,
             maximized: false,
             last_title: "Vividex".to_string(),
@@ -104,7 +123,7 @@ impl VividexApp {
 
     pub fn load_media(&mut self, target: String) {
         // Save watch-later state of previously active video before loading new one
-        if !self.client.get_idle_active() {
+        if self.state != PlaybackState::Idle {
             let _ = self.client.command(&["write-watch-later-config"]);
         }
         if let Err(e) = self.client.load_file(&target) {
@@ -628,7 +647,7 @@ impl eframe::App for VividexApp {
         // Handle mpv keyboard shortcuts
         self.handle_keyboard_shortcuts(ctx);
 
-        // Poll mpv internal events (handle shutdown or client script messages)
+        // Poll mpv internal events (handle shutdown, playback state transitions, property changes, or client messages)
         let events = self.client.poll_events();
         for event in events {
             match event {
@@ -637,8 +656,46 @@ impl eframe::App for VividexApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     return;
                 }
+                MpvEvent::StartFile => {
+                    self.state = PlaybackState::Loading;
+                }
                 MpvEvent::FileLoaded => {
-                    // Deferred event hook for media readiness (e.g. pending subtitle attachment)
+                    self.state = if self.mpv_paused {
+                        PlaybackState::Paused
+                    } else {
+                        PlaybackState::Playing
+                    };
+                }
+                MpvEvent::EndFile => {
+                    self.state = PlaybackState::Eof;
+                    self.pending_subtitle = None;
+                }
+                MpvEvent::PropertyChange { name, value } => {
+                    match (name.as_str(), value) {
+                        ("pause", PropertyValue::Flag(v)) => {
+                            self.mpv_paused = v;
+                            if self.state == PlaybackState::Playing || self.state == PlaybackState::Paused {
+                                self.state = if v { PlaybackState::Paused } else { PlaybackState::Playing };
+                            }
+                        }
+                        ("idle-active", PropertyValue::Flag(v)) => {
+                            self.idle_active = v;
+                            if v && self.state != PlaybackState::Eof {
+                                self.state = PlaybackState::Idle;
+                            }
+                        }
+                        ("media-title", value) => {
+                            self.observed_title = match value {
+                                PropertyValue::Str(s) => Some(s),
+                                _ => None,
+                            };
+                        }
+                        ("fullscreen", PropertyValue::Flag(v)) => {
+                            self.fullscreen = v;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(v));
+                        }
+                        _ => {}
+                    }
                 }
                 MpvEvent::ClientMessage(args) => {
                     if let Some(cmd) = args.first() {
@@ -667,13 +724,6 @@ impl eframe::App for VividexApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.maximized));
         }
 
-        // Bidirectional sync between mpv (e.g. clicked OSC fullscreen button) and eframe window
-        let mpv_fs = self.client.get_property_bool("fullscreen");
-        if mpv_fs != self.fullscreen {
-            self.fullscreen = mpv_fs;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-        }
-
         // Check if mpv render update callback signaled a new frame
         let needs_repaint = {
             let guard = self.render_ctx.lock().unwrap();
@@ -682,8 +732,10 @@ impl eframe::App for VividexApp {
 
         if needs_repaint {
             ctx.request_repaint();
-        } else if !self.client.get_idle_active() && !self.client.get_paused() {
+        } else if self.state == PlaybackState::Playing {
             // Non-blocking timer check: wakes up immediately on mpv callback without sleeping the thread
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else if self.state == PlaybackState::Loading {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
 
@@ -721,7 +773,7 @@ impl eframe::App for VividexApp {
                     self.load_subtitle(s_path);
                 }
             } else if let Some(s_path) = sub_path {
-                if self.client.get_idle_active() {
+                if self.state == PlaybackState::Idle {
                     let _ = self.client.command(&[
                         "show-text",
                         "Please open a video before loading subtitles",
@@ -745,7 +797,7 @@ impl eframe::App for VividexApp {
         }
 
         // Dynamic window title matching native mpv
-        let target_title = if let Some(title) = self.client.get_media_title() {
+        let target_title = if let Some(title) = self.observed_title.clone() {
             title
         } else if let Some(ref target) = self.current_media {
             if target.starts_with("http://") || target.starts_with("https://") {
@@ -877,7 +929,7 @@ impl eframe::App for VividexApp {
                 // Cursor management: Edge resize cursor > Auto-hide after 1s during video playback > Default
                 if let Some(cursor) = edge_resize_cursor {
                     ctx.set_cursor_icon(cursor);
-                } else if !self.client.get_idle_active() {
+                } else if self.state != PlaybackState::Idle {
                     let elapsed = self.last_mouse_activity.elapsed();
                     if elapsed > Duration::from_millis(1000) {
                         ctx.set_cursor_icon(egui::CursorIcon::None);
@@ -943,9 +995,29 @@ impl eframe::App for VividexApp {
                     callback: Arc::new(callback),
                 });
 
-                // When idle / no media loaded: show modern, sleek glassmorphic idle screen
-                if self.current_media.is_none() || self.client.get_idle_active() {
+                // When idle / loading / no media loaded:
+                if self.state == PlaybackState::Idle {
                     self.render_idle_screen(ui, rect, ctx);
+                } else if self.state == PlaybackState::Loading {
+                    let is_stream = self.current_media.as_ref().map_or(false, |m| {
+                        m.starts_with("http://")
+                            || m.starts_with("https://")
+                            || m.starts_with("ytdl://")
+                            || m.starts_with("rtmp://")
+                            || m.starts_with("rtsp://")
+                    });
+                    if is_stream {
+                        self.render_idle_screen(ui, rect, ctx);
+                    } else {
+                        let center = rect.center();
+                        ui.painter().text(
+                            center,
+                            egui::Align2::CENTER_CENTER,
+                            "Loading…",
+                            egui::FontId::proportional(19.0),
+                            Color32::from_rgb(248, 250, 252),
+                        );
+                    }
                 } else if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
                     let banner_w = 340.0;
                     let banner_h = 44.0;
