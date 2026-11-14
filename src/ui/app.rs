@@ -665,6 +665,9 @@ impl eframe::App for VividexApp {
                     } else {
                         PlaybackState::Playing
                     };
+                    if let Some(p) = self.pending_subtitle.take() {
+                        self.load_subtitle(p);
+                    }
                 }
                 MpvEvent::EndFile => {
                     self.state = PlaybackState::Eof;
@@ -768,10 +771,10 @@ impl eframe::App for VividexApp {
             }
 
             if let Some(target) = video_target {
-                self.load_media(target);
                 if let Some(s_path) = sub_path {
-                    self.load_subtitle(s_path);
+                    self.pending_subtitle = Some(s_path);
                 }
+                self.load_media(target);
             } else if let Some(s_path) = sub_path {
                 if self.state == PlaybackState::Idle {
                     let _ = self.client.command(&[
