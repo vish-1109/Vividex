@@ -79,7 +79,6 @@ unsafe extern "C" fn on_mpv_render_update(cb_ctx: *mut c_void) {
 
 pub struct MpvRenderContext {
     render_ctx: *mut mpv_render_context,
-    needs_repaint: Arc<AtomicBool>,
     _notifier: Box<UpdateNotifier>,
 }
 
@@ -94,6 +93,7 @@ impl MpvRenderContext {
     pub unsafe fn new(
         mpv_handle: *mut mpv_handle,
         egui_ctx: eframe::egui::Context,
+        repaint_flag: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let mut gl_params = mpv_opengl_init_params {
             get_proc_address: Some(get_proc_address_resolver),
@@ -121,9 +121,8 @@ impl MpvRenderContext {
             return Err(format!("mpv_render_context_create failed with code {}", res));
         }
 
-        let needs_repaint = Arc::new(AtomicBool::new(false));
         let notifier = Box::new(UpdateNotifier {
-            needs_repaint: Arc::clone(&needs_repaint),
+            needs_repaint: Arc::clone(&repaint_flag),
             egui_ctx,
         });
 
@@ -132,14 +131,8 @@ impl MpvRenderContext {
 
         Ok(Self {
             render_ctx,
-            needs_repaint,
             _notifier: notifier,
         })
-    }
-
-    /// Check if mpv has signaled that a new video frame is available.
-    pub fn check_and_clear_repaint(&self) -> bool {
-        self.needs_repaint.swap(false, Ordering::AcqRel)
     }
 
     /// Renders the video frame into the bound OpenGL framebuffer.

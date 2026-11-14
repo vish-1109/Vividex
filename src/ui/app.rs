@@ -5,6 +5,7 @@ use crate::ui::theme::GraphiteTheme;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use glow::HasContext;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,7 @@ pub fn is_network_stream(s: &str) -> bool {
 pub struct VividexApp {
     client: Arc<MpvClient>,
     render_ctx: Arc<Mutex<Option<MpvRenderContext>>>,
+    repaint_flag: Arc<AtomicBool>,
     current_media: Option<String>,
     pending_media: Option<String>,
     state: PlaybackState,
@@ -46,6 +48,7 @@ impl VividexApp {
     pub fn new(initial_target: Option<String>) -> Result<Self, String> {
         let client = Arc::new(MpvClient::new()?);
         let render_ctx = Arc::new(Mutex::new(None));
+        let repaint_flag = Arc::new(AtomicBool::new(false));
 
         let settings = crate::config::load();
         let key_map = [
@@ -64,6 +67,7 @@ impl VividexApp {
         Ok(Self {
             client,
             render_ctx,
+            repaint_flag,
             current_media: None,
             pending_media: initial_target,
             state: PlaybackState::Idle,
@@ -729,10 +733,7 @@ impl eframe::App for VividexApp {
         }
 
         // Check if mpv render update callback signaled a new frame
-        let needs_repaint = {
-            let guard = self.render_ctx.lock().unwrap();
-            guard.as_ref().map_or(false, |r| r.check_and_clear_repaint())
-        };
+        let needs_repaint = self.repaint_flag.swap(false, Ordering::AcqRel);
 
         if needs_repaint {
             ctx.request_repaint();
@@ -790,13 +791,15 @@ impl eframe::App for VividexApp {
         }
 
         // If render context is created and there is a pending target from CLI, load it now!
-        let has_render_ctx = {
-            let guard = self.render_ctx.lock().unwrap();
-            guard.is_some()
-        };
-        if has_render_ctx {
-            if let Some(target) = self.pending_media.take() {
-                self.load_media(target);
+        if self.pending_media.is_some() {
+            let has_render_ctx = {
+                let guard = self.render_ctx.lock().unwrap();
+                guard.is_some()
+            };
+            if has_render_ctx {
+                if let Some(target) = self.pending_media.take() {
+                    self.load_media(target);
+                }
             }
         }
 
@@ -949,6 +952,7 @@ impl eframe::App for VividexApp {
                 let client_clone = Arc::clone(&self.client);
                 let render_ctx_clone = Arc::clone(&self.render_ctx);
                 let egui_ctx_clone = ctx.clone();
+                let repaint_flag_clone = Arc::clone(&self.repaint_flag);
 
                 let callback = egui_glow::CallbackFn::new(move |info, painter| {
                     let gl = painter.gl();
@@ -956,7 +960,13 @@ impl eframe::App for VividexApp {
                     // Lazy initialization of MpvRenderContext on the OpenGL render thread
                     let mut guard = render_ctx_clone.lock().unwrap();
                     if guard.is_none() {
-                        match unsafe { MpvRenderContext::new(client_clone.raw_handle(), egui_ctx_clone.clone()) } {
+                        match unsafe {
+                            MpvRenderContext::new(
+                                client_clone.raw_handle(),
+                                egui_ctx_clone.clone(),
+                                Arc::clone(&repaint_flag_clone),
+                            )
+                        } {
                             Ok(ctx) => {
                                 *guard = Some(ctx);
                             }
