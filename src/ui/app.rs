@@ -305,12 +305,12 @@ impl VividexApp {
 
         // F or F11: Fullscreen toggle
         if ctx.input(|i| i.key_pressed(Key::F11) || i.key_pressed(Key::F)) {
-            self.toggle_fullscreen(ctx);
+            self.toggle_fullscreen();
         }
 
         // Escape: Exit fullscreen if currently fullscreen
         if ctx.input(|i| i.key_pressed(Key::Escape)) && self.fullscreen {
-            self.toggle_fullscreen(ctx);
+            self.toggle_fullscreen();
         }
 
         // O: Open file dialog
@@ -340,10 +340,9 @@ impl VividexApp {
         }
     }
 
-    fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
-        self.fullscreen = !self.fullscreen;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-        let _ = self.client.set_property_bool("fullscreen", self.fullscreen);
+    fn toggle_fullscreen(&mut self) {
+        let target = !self.fullscreen;
+        let _ = self.client.set_property_bool("fullscreen", target);
     }
 
     fn render_idle_screen(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context) {
@@ -880,7 +879,7 @@ impl eframe::App for VividexApp {
 
                     // 3. Double click anywhere in the window (except on _ [] X controls) toggles fullscreen
                     if !is_window_controls && response.double_clicked() {
-                        self.toggle_fullscreen(ctx);
+                        self.toggle_fullscreen();
                     }
                 } else if self.last_mouse_pos.is_some() {
                     self.last_mouse_pos = None;
