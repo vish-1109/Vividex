@@ -108,7 +108,7 @@ impl MpvClient {
         client.set_option("vd-lavc-threads", "4")?;   // Exactly match 4 Haswell physical cores (avoids starving audio thread)
         client.set_option("vd-lavc-dr", "yes")?;      // Direct rendering (zero-copy decoder buffers)
         client.set_option("vd-lavc-fast", "yes")?;    // Vectorized AVX2 SIMD acceleration in libavcodec
-        client.set_option("vd-lavc-skiploopfilter", "nonref")?; // Skip heavy deblocking/SAO on non-reference B-frames during bitrate peaks
+        client.set_option("vd-lavc-skiploopfilter", "all")?; // Skip loop filter for smooth real-time 4K 60fps HEVC playback
         client.set_option("vd-lavc-framedrop", "nonref")?;      // Instant catch-up on non-reference frames if a burst exceeds frame deadline
         client.set_option("demuxer-max-bytes", "1024M")?; // 1GB RAM read-ahead buffer (uses available 19GB RAM)
         client.set_option("demuxer-readahead-secs", "60")?; // Pre-buffer 60 seconds ahead in RAM
