@@ -308,7 +308,7 @@ impl VividexApp {
             }
         }
 
-        // T: Cycle Tone-Mapping Curve (Mobius -> Hable -> Reinhard -> BT.2446a)
+        // T: Cycle Tone-Mapping Curve (Off/Default -> Mobius -> Hable -> Reinhard -> BT.2446a)
         if ctx.input(|i| i.key_pressed(Key::T)) {
             let _ = self.client.command(&["script-binding", "vividex_menu/cycle-tone-mapping"]);
         }

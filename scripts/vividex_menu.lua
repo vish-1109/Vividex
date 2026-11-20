@@ -725,17 +725,17 @@ local current_audio_profile = "pure"
 
 mp.add_key_binding(nil, "select-tone-mapping", function ()
     local curves = {
-        {name = "mobius", label = "Mobius (Default: balanced highlights & natural midtones)"},
+        {name = "auto", label = "Off / Auto (Default movie colors)"},
+        {name = "mobius", label = "Mobius (Balanced highlights & natural midtones)"},
         {name = "hable", label = "Hable (Filmic: Uncharted 2 high-contrast deep blacks)"},
         {name = "reinhard", label = "Reinhard (Photographic: soft highlight roll-off)"},
         {name = "bt.2446a", label = "BT.2446a (ITU Television broadcast standard)"},
         {name = "bt.2390", label = "BT.2390 (EBU / SMPTE HDR reference standard)"},
         {name = "spline", label = "Spline (High-precision perceptual spline)"},
-        {name = "auto", label = "Auto (mpv default tone-mapping)"},
         {name = "clip", label = "Clip (Hard clip at display peak)"},
     }
 
-    local current_curve = mp.get_property("tone-mapping", "mobius")
+    local current_curve = mp.get_property("tone-mapping", "auto")
     local items = {}
     local default_item = 1
 
@@ -755,7 +755,8 @@ mp.add_key_binding(nil, "select-tone-mapping", function ()
         submit = function (id)
             local selected = curves[id].name
             mp.set_property("tone-mapping", selected)
-            mp.osd_message("Tone-Mapping: " .. selected:upper(), 3)
+            local label = (selected == "auto") and "OFF (Default Colors)" or selected:upper()
+            mp.osd_message("Tone-Mapping: " .. label, 3)
         end,
     })
 end)
@@ -1009,7 +1010,7 @@ mp.add_key_binding(nil, "select-dv-info", function ()
         return
     end
 
-    local tone_curve = mp.get_property("tone-mapping", "mobius")
+    local tone_curve = mp.get_property("tone-mapping", "auto")
     local gamut_mode = mp.get_property("gamut-mapping-mode", "auto")
     local matrix = vp["colormatrix"] or "unknown"
     local prim = vp["primaries"] or "unknown"
@@ -1027,6 +1028,7 @@ mp.add_key_binding(nil, "select-dv-info", function ()
 
     local cr_val = mp.get_property_number("hdr-contrast-recovery", 0.0)
     local cr_str = (cr_val > 0.0) and ("Enabled (" .. cr_val .. ")") or "Disabled"
+    local tone_curve_label = (tone_curve == "auto") and "OFF (Default Colors)" or tone_curve:upper()
 
     local dv_items = {
         "Format: " .. format_str,
@@ -1034,7 +1036,7 @@ mp.add_key_binding(nil, "select-dv-info", function ()
         "Color Matrix: " .. matrix,
         "Transfer Curve: " .. gamma:upper(),
         "Mastering Peak: " .. (max_luma > 0 and (math.floor(max_luma) .. " nits") or "N/A"),
-        "Active Tone-Mapping: " .. tone_curve:upper(),
+        "Active Tone-Mapping: " .. tone_curve_label,
         "Gamut Mapping Mode: " .. gamut_mode:upper(),
         "--> Toggle Gamut Mapping (Auto / Perceptual / Relative)",
         "--> Toggle HDR Contrast Recovery (Off / 0.3 / 0.5)",
@@ -1073,8 +1075,8 @@ mp.add_key_binding(nil, "select-dv-info", function ()
 end)
 
 mp.add_key_binding(nil, "cycle-tone-mapping", function ()
-    local order = {"mobius", "hable", "reinhard", "bt.2446a"}
-    local current = mp.get_property("tone-mapping", "mobius")
+    local order = {"auto", "mobius", "hable", "reinhard", "bt.2446a"}
+    local current = mp.get_property("tone-mapping", "auto")
     local next_idx = 1
     for i, c in ipairs(order) do
         if c == current then
@@ -1084,7 +1086,8 @@ mp.add_key_binding(nil, "cycle-tone-mapping", function ()
     end
     local selected = order[next_idx]
     mp.set_property("tone-mapping", selected)
-    mp.osd_message("Tone-Mapping: " .. selected:upper(), 3)
+    local label = (selected == "auto") and "OFF (Default Colors)" or selected:upper()
+    mp.osd_message("Tone-Mapping: " .. label, 3)
 end)
 
 mp.add_key_binding(nil, "menu", function ()
@@ -1161,3 +1164,19 @@ mp.add_key_binding(nil, "menu", function ()
         end,
     })
 end)
+
+-- Dynamic codec adaptation for Haswell:
+-- Full deblocking on standard SDR / 1080p / 720p content for pristine color & edge accuracy.
+-- High-throughput loop filter skipping ONLY for heavy 4K 60fps media to ensure real-time playback.
+mp.observe_property("video-params", "native", function (_, vp)
+    if not vp then return end
+    local w = vp.w or 0
+    local h = vp.h or 0
+    local fps = vp["estimated-vf-fps"] or vp["fps"] or 0
+    if (w >= 3840 or h >= 2160) and fps > 30 then
+        mp.set_property("vd-lavc-skiploopfilter", "all")
+    else
+        mp.set_property("vd-lavc-skiploopfilter", "default")
+    end
+end)
+
