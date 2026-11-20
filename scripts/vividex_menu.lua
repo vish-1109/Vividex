@@ -1167,13 +1167,12 @@ end)
 
 -- Dynamic codec adaptation for Haswell:
 -- Full deblocking on standard SDR / 1080p / 720p content for pristine color & edge accuracy.
--- High-throughput loop filter skipping ONLY for heavy 4K 60fps media to ensure real-time playback.
+-- High-throughput loop filter skipping ONLY for heavy 4K media (like Salaar) to ensure real-time 60fps playback.
 mp.observe_property("video-params", "native", function (_, vp)
     if not vp then return end
-    local w = vp.w or 0
-    local h = vp.h or 0
-    local fps = vp["estimated-vf-fps"] or vp["fps"] or 0
-    if (w >= 3840 or h >= 2160) and fps > 30 then
+    local w = vp.w or vp.dw or 0
+    local h = vp.h or vp.dh or 0
+    if w >= 3840 or h >= 2160 then
         mp.set_property("vd-lavc-skiploopfilter", "all")
     else
         mp.set_property("vd-lavc-skiploopfilter", "default")
