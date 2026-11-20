@@ -43,10 +43,13 @@ pub struct VividexApp {
     url_dialog_just_opened: bool,
     url_input: String,
     theme_applied: bool,
+    _ipc_server: crate::ipc::IpcServer,
+    ipc_rx: std::sync::mpsc::Receiver<String>,
 }
 
 impl VividexApp {
-    pub fn new(initial_target: Option<String>) -> Result<Self, String> {
+    pub fn new(initial_target: Option<String>, egui_ctx: egui::Context) -> Result<Self, String> {
+        let (ipc_server, ipc_rx) = crate::ipc::IpcServer::start(egui_ctx)?;
         let client = Arc::new(MpvClient::new()?);
         let render_ctx = Arc::new(Mutex::new(None));
         let repaint_flag = Arc::new(AtomicBool::new(false));
@@ -84,6 +87,8 @@ impl VividexApp {
             url_dialog_just_opened: false,
             url_input: String::new(),
             theme_applied: false,
+            _ipc_server: ipc_server,
+            ipc_rx,
         })
     }
 
@@ -652,6 +657,17 @@ impl eframe::App for VividexApp {
         if !self.theme_applied {
             GraphiteTheme::apply(ctx);
             self.theme_applied = true;
+        }
+
+        // Handle incoming commands from secondary Vividex instances (single-instance playback)
+        while let Ok(msg) = self.ipc_rx.try_recv() {
+            if let Some(target) = msg.strip_prefix("OPEN:") {
+                self.load_media(target.to_string());
+                self.client.play();
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
         }
 
         // Handle mpv keyboard shortcuts

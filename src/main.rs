@@ -1,4 +1,5 @@
 mod config;
+mod ipc;
 mod mpv;
 mod ui;
 
@@ -22,9 +23,11 @@ fn main() -> eframe::Result<()> {
         if crate::ui::app::is_network_stream(arg) {
             Some(arg.clone())
         } else {
-            let p = PathBuf::from(arg);
+            let clean_arg = arg.strip_prefix("file://").unwrap_or(arg);
+            let p = PathBuf::from(clean_arg);
             if p.exists() {
-                Some(p.to_string_lossy().to_string())
+                let abs_p = std::fs::canonicalize(&p).unwrap_or(p);
+                Some(abs_p.to_string_lossy().to_string())
             } else {
                 eprintln!("[Vividex] Specified file or URL does not exist: {}", arg);
                 None
@@ -33,6 +36,11 @@ fn main() -> eframe::Result<()> {
     } else {
         None
     };
+
+    // Single-instance check: if another Vividex window is already running, forward the target to it and exit!
+    if ipc::forward_to_running_instance(initial_target.as_deref()) {
+        return Ok(());
+    }
 
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Vividex")
@@ -52,8 +60,8 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Vividex",
         native_options,
-        Box::new(move |_cc| {
-            let app = VividexApp::new(initial_target)?;
+        Box::new(move |cc| {
+            let app = VividexApp::new(initial_target, cc.egui_ctx.clone())?;
             Ok(Box::new(app))
         }),
     )
