@@ -43,6 +43,8 @@ pub struct VividexApp {
     url_dialog_just_opened: bool,
     url_input: String,
     theme_applied: bool,
+    last_error: Option<String>,
+    last_term_status: Instant,
     _ipc_server: crate::ipc::IpcServer,
     ipc_rx: std::sync::mpsc::Receiver<String>,
 }
@@ -87,6 +89,8 @@ impl VividexApp {
             url_dialog_just_opened: false,
             url_input: String::new(),
             theme_applied: false,
+            last_error: None,
+            last_term_status: Instant::now(),
             _ipc_server: ipc_server,
             ipc_rx,
         })
@@ -151,13 +155,16 @@ impl VividexApp {
     }
 
     pub fn load_media(&mut self, target: String) {
+        self.last_error = None;
         // Save watch-later state of previously active video before loading new one
         if self.state != PlaybackState::Idle {
+            self.client.clear_status_line();
             let _ = self.client.command(&["write-watch-later-config"]);
         }
         if let Err(e) = self.client.load_file(&target) {
             eprintln!("[Vividex] Failed to load media '{}': {}", target, e);
             let err_msg = format!("Failed to load media: {}", e);
+            self.last_error = Some(err_msg.clone());
             let _ = self.client.command(&["show-text", &err_msg, "3000"]);
         } else {
             if is_network_stream(&target) {
@@ -354,6 +361,7 @@ impl VividexApp {
 
         // Ctrl+Q: Quit player
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Q)) {
+            self.client.clear_status_line();
             let _ = self.client.command(&["write-watch-later-config"]);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -648,6 +656,24 @@ impl VividexApp {
                 cursor_x += bullet_w + bullet_spacing;
             }
         }
+
+        if self.state == PlaybackState::Loading {
+            painter.text(
+                Pos2::new(center.x, card_rect.max.y + 22.0),
+                egui::Align2::CENTER_CENTER,
+                "Connecting stream…",
+                egui::FontId::proportional(13.0),
+                Color32::from_rgb(56, 189, 248),
+            );
+        } else if let Some(ref err) = self.last_error {
+            painter.text(
+                Pos2::new(center.x, card_rect.max.y + 22.0),
+                egui::Align2::CENTER_CENTER,
+                err,
+                egui::FontId::proportional(12.5),
+                Color32::from_rgb(248, 113, 113),
+            );
+        }
     }
 }
 
@@ -678,6 +704,7 @@ impl eframe::App for VividexApp {
         for event in events {
             match event {
                 MpvEvent::Shutdown => {
+                    self.client.clear_status_line();
                     let _ = self.client.command(&["write-watch-later-config"]);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     return;
@@ -686,6 +713,7 @@ impl eframe::App for VividexApp {
                     self.state = PlaybackState::Loading;
                 }
                 MpvEvent::FileLoaded => {
+                    self.last_error = None;
                     self.state = if self.mpv_paused {
                         PlaybackState::Paused
                     } else {
@@ -695,9 +723,14 @@ impl eframe::App for VividexApp {
                         self.load_subtitle(p);
                     }
                 }
-                MpvEvent::EndFile => {
+                MpvEvent::EndFile(err) => {
                     self.state = PlaybackState::Eof;
                     self.pending_subtitle = None;
+                    if let Some(msg) = err {
+                        let full = format!("Playback failed: {}", msg);
+                        eprintln!("[Vividex] {}", full);
+                        self.last_error = Some(full);
+                    }
                 }
                 MpvEvent::PropertyChange { name, value } => {
                     match (name.as_str(), value) {
@@ -765,6 +798,13 @@ impl eframe::App for VividexApp {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
 
+        if matches!(self.state, PlaybackState::Playing | PlaybackState::Paused)
+            && self.last_term_status.elapsed() >= Duration::from_millis(500)
+        {
+            self.client.print_status_line();
+            self.last_term_status = Instant::now();
+        }
+
         // Handle file drop onto player window
         let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
         if !dropped_files.is_empty() {
@@ -827,6 +867,8 @@ impl eframe::App for VividexApp {
                 if let Some(target) = self.pending_media.take() {
                     self.load_media(target);
                 }
+            } else {
+                ctx.request_repaint();
             }
         }
 
@@ -1180,6 +1222,7 @@ impl eframe::App for VividexApp {
         ];
         let _ = crate::config::save(&pairs);
 
+        self.client.clear_status_line();
         let _ = self.client.command(&["write-watch-later-config"]);
         {
             let mut guard = self.render_ctx.lock().unwrap();

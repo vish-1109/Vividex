@@ -63,6 +63,25 @@ pub struct mpv_event_client_message {
     pub args: *mut *const c_char,
 }
 
+#[repr(C)]
+pub struct mpv_event_log_message {
+    pub prefix: *const c_char,
+    pub level: *const c_char,
+    pub text: *const c_char,
+    pub log_level: i32,
+}
+
+pub const MPV_END_FILE_REASON_ERROR: i32 = 4;
+
+#[repr(C)]
+pub struct mpv_event_end_file {
+    pub reason: i32,
+    pub error: i32,
+    pub playlist_entry_id: i64,
+    pub playlist_insert_id: i64,
+    pub playlist_insert_num_entries: i32,
+}
+
 pub type mpv_render_param_type = i32;
 pub const MPV_RENDER_PARAM_INVALID: mpv_render_param_type = 0;
 pub const MPV_RENDER_PARAM_API_TYPE: mpv_render_param_type = 1;
@@ -134,6 +153,8 @@ extern "C" {
     ) -> i32;
 
     pub fn mpv_wait_event(ctx: *mut mpv_handle, timeout: f64) -> *mut mpv_event;
+    pub fn mpv_request_log_messages(ctx: *mut mpv_handle, min_level: *const c_char) -> i32;
+    pub fn mpv_error_string(error: i32) -> *const c_char;
 
     pub fn mpv_render_context_create(
         res: *mut *mut mpv_render_context,

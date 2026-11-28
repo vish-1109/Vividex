@@ -3,10 +3,15 @@
 
 use crate::mpv::ffi::*;
 use std::ffi::{c_void, CStr, CString};
+use std::io::{IsTerminal, Write};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 pub struct MpvClient {
     handle: *mut mpv_handle,
+    status_line_active: AtomicBool,
+    last_error_log: Mutex<Option<String>>,
 }
 
 // mpv_handle is safe to send between threads when using thread-safe client API calls.
@@ -26,7 +31,7 @@ pub enum MpvEvent {
     Shutdown,
     StartFile,
     FileLoaded,
-    EndFile,
+    EndFile(Option<String>),
     ClientMessage(Vec<String>),
     PropertyChange { name: String, value: PropertyValue },
     Other(mpv_event_id),
@@ -40,7 +45,14 @@ impl MpvClient {
             return Err("Failed to create mpv instance".to_string());
         }
 
-        let client = Self { handle };
+        // Stream mpv's diagnostic, track, and error messages so terminal launches match mpv output.
+        unsafe { mpv_request_log_messages(handle, b"info\0".as_ptr() as *const std::os::raw::c_char) };
+
+        let client = Self {
+            handle,
+            status_line_active: AtomicBool::new(false),
+            last_error_log: Mutex::new(None),
+        };
 
         // Configure Vividex performance defaults before initialization
         client.set_option("vo", "libmpv")?;
@@ -442,6 +454,38 @@ impl MpvClient {
         }
     }
 
+    pub fn clear_status_line(&self) {
+        if self.status_line_active.swap(false, Ordering::AcqRel) {
+            print!("\r\x1b[2K");
+            let _ = std::io::stdout().flush();
+        }
+    }
+
+    pub fn print_status_line(&self) {
+        if !std::io::stdout().is_terminal() {
+            return;
+        }
+        let Some(pos) = self.get_time_pos() else {
+            return;
+        };
+        let paused = if self.get_paused() { "(Paused) " } else { "" };
+        let fmt_time = |secs: f64| -> String {
+            let s = secs.max(0.0) as u64;
+            format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+        };
+        let mut line = format!("\r\x1b[2K{}AV: {}", paused, fmt_time(pos));
+        if let Some(dur) = self.get_duration().filter(|&d| d > 0.0) {
+            let pct = ((pos / dur) * 100.0).clamp(0.0, 100.0) as u64;
+            line.push_str(&format!(" / {} ({}%)", fmt_time(dur), pct));
+        }
+        if let Some(cache_s) = self.get_property_f64("demuxer-cache-duration").filter(|&c| c > 0.0) {
+            line.push_str(&format!(" Cache: {:.0}s", cache_s));
+        }
+        print!("{}", line);
+        let _ = std::io::stdout().flush();
+        self.status_line_active.store(true, Ordering::Release);
+    }
+
     pub fn poll_events(&self) -> Vec<MpvEvent> {
         let mut events = Vec::new();
         loop {
@@ -453,14 +497,85 @@ impl MpvClient {
             if id == MPV_EVENT_NONE {
                 break;
             }
+            if id == MPV_EVENT_LOG_MESSAGE {
+                let data = unsafe { (*event).data };
+                if !data.is_null() {
+                    let msg = unsafe { &*(data as *const mpv_event_log_message) };
+                    let prefix = if msg.prefix.is_null() {
+                        ""
+                    } else {
+                        unsafe { CStr::from_ptr(msg.prefix) }.to_str().unwrap_or("")
+                    };
+                    let level = if msg.level.is_null() {
+                        ""
+                    } else {
+                        unsafe { CStr::from_ptr(msg.level) }.to_str().unwrap_or("")
+                    };
+                    let text = if msg.text.is_null() {
+                        String::new()
+                    } else {
+                        unsafe { CStr::from_ptr(msg.text) }.to_string_lossy().into_owned()
+                    };
+                    if !text.is_empty() {
+                        self.clear_status_line();
+                        if matches!(level, "fatal" | "error") {
+                            let trimmed = text.trim();
+                            if !trimmed.starts_with("Failed to recognize file format")
+                                && !trimmed.starts_with("youtube-dl failed")
+                            {
+                                let mut guard = self.last_error_log.lock().unwrap();
+                                if guard.is_none() {
+                                    // Keep the concise first line/sentence without noisy doc URLs
+                                    let short = trimmed.split(" See  http").next().unwrap_or(trimmed);
+                                    *guard = Some(short.chars().take(120).collect());
+                                }
+                            }
+                        }
+                        let line = if prefix == "cplayer" || prefix.is_empty() {
+                            text
+                        } else {
+                            format!("[{}] {}", prefix, text)
+                        };
+                        if matches!(level, "fatal" | "error" | "warn") {
+                            eprint!("{}", line);
+                        } else {
+                            print!("{}", line);
+                        }
+                    }
+                }
+                continue;
+            }
             if id == MPV_EVENT_SHUTDOWN {
+                self.clear_status_line();
                 events.push(MpvEvent::Shutdown);
             } else if id == MPV_EVENT_START_FILE {
+                *self.last_error_log.lock().unwrap() = None;
                 events.push(MpvEvent::StartFile);
             } else if id == MPV_EVENT_FILE_LOADED {
                 events.push(MpvEvent::FileLoaded);
             } else if id == MPV_EVENT_END_FILE {
-                events.push(MpvEvent::EndFile);
+                self.clear_status_line();
+                let data = unsafe { (*event).data };
+                let err = if !data.is_null() {
+                    let ef = unsafe { &*(data as *const mpv_event_end_file) };
+                    if ef.reason == MPV_END_FILE_REASON_ERROR {
+                        let detailed = self.last_error_log.lock().unwrap().take();
+                        let msg = detailed.unwrap_or_else(|| {
+                            let ptr = unsafe { mpv_error_string(ef.error) };
+                            if ptr.is_null() {
+                                format!("error code {}", ef.error)
+                            } else {
+                                unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+                            }
+                        });
+                        Some(msg)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                events.push(MpvEvent::EndFile(err));
             } else if id == MPV_EVENT_PROPERTY_CHANGE {
                 let data = unsafe { (*event).data };
                 if !data.is_null() {

@@ -1179,3 +1179,12 @@ mp.observe_property("video-params", "native", function (_, vp)
     end
 end)
 
+-- Auto-loop short clips, reels, and songs (< 5 min); longer videos end cleanly
+mp.observe_property("duration", "number", function (_, dur)
+    if dur and dur > 0 and dur < 300 then
+        mp.set_property("loop-file", "inf")
+    else
+        mp.set_property("loop-file", "no")
+    end
+end)
+
