@@ -1,4 +1,5 @@
 mod config;
+mod inhibit;
 mod ipc;
 mod mpv;
 mod ui;

@@ -45,6 +45,7 @@ pub struct VividexApp {
     theme_applied: bool,
     last_error: Option<String>,
     last_term_status: Instant,
+    inhibitor: crate::inhibit::SleepInhibitor,
     _ipc_server: crate::ipc::IpcServer,
     ipc_rx: std::sync::mpsc::Receiver<String>,
 }
@@ -91,6 +92,7 @@ impl VividexApp {
             theme_applied: false,
             last_error: None,
             last_term_status: Instant::now(),
+            inhibitor: crate::inhibit::SleepInhibitor::new(),
             _ipc_server: ipc_server,
             ipc_rx,
         })
@@ -773,6 +775,9 @@ impl eframe::App for VividexApp {
             }
         }
 
+        // Sync sleep/idle inhibitor with active playback state
+        self.inhibitor.set_active(self.state == PlaybackState::Playing);
+
         // Sync minimize state from mpv window controls
         if self.client.get_property_bool("window-minimized") {
             let _ = self.client.set_property_bool("window-minimized", false);
@@ -1222,6 +1227,7 @@ impl eframe::App for VividexApp {
         ];
         let _ = crate::config::save(&pairs);
 
+        self.inhibitor.set_active(false);
         self.client.clear_status_line();
         let _ = self.client.command(&["write-watch-later-config"]);
         {

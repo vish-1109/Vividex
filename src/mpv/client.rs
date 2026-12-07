@@ -176,6 +176,10 @@ impl MpvClient {
         // coordinates fullscreen toggles without double-toggle race conditions.
         let _ = client.command(&["keybind", "MBTN_LEFT_DBL", "ignore"]);
 
+        // Scroll wheel adjusts volume by exactly 1% per notch
+        let _ = client.command(&["keybind", "WHEEL_UP", "add volume 1"]);
+        let _ = client.command(&["keybind", "WHEEL_DOWN", "add volume -1"]);
+
         // Subtitle bindings for direct mpv input handling
         let _ = client.command(&["keybind", "Ctrl+s", "script-message vividex-open-subtitles"]);
         let _ = client.command(&["keybind", "z", "add sub-delay -0.1"]);
@@ -662,5 +666,19 @@ mod tests {
         let client = MpvClient::new().expect("Failed to create mpv client");
         assert_eq!(client.get_property_string("audio-channels"), Some("stereo".to_string()));
         assert_eq!(client.get_property_string("audio-format"), Some("float".to_string()));
+    }
+
+    #[test]
+    fn test_mpv_wheel_volume_step_is_one_percent() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        client.set_volume(50.0);
+        client.command(&["keypress", "WHEEL_UP"]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let _ = client.poll_events();
+        assert_eq!(client.get_volume(), 51.0);
+        client.command(&["keypress", "WHEEL_DOWN"]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let _ = client.poll_events();
+        assert_eq!(client.get_volume(), 50.0);
     }
 }
