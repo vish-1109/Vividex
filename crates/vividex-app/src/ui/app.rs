@@ -1,6 +1,5 @@
 //! Top-level Vividex application implementing the pure minimal mpv-native UI.
 
-use crate::mpv::{MpvClient, MpvEvent, MpvRenderContext, PropertyValue};
 use crate::ui::theme::GraphiteTheme;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use glow::HasContext;
@@ -8,6 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use vividex_core::{
+    config, is_network_stream, is_subtitle_file, is_txt_subtitle_drop, Command, IpcServer,
+    SleepInhibitor,
+};
+use vividex_mpv::{MpvClient, MpvEvent, MpvRenderContext, PropertyValue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -16,12 +20,6 @@ pub enum PlaybackState {
     Playing,
     Paused,
     Eof,
-}
-
-pub fn is_network_stream(s: &str) -> bool {
-    s.starts_with("http://") || s.starts_with("https://")
-        || s.starts_with("ytdl://") || s.starts_with("rtmp://")
-        || s.starts_with("rtsp://")
 }
 
 pub struct VividexApp {
@@ -45,19 +43,22 @@ pub struct VividexApp {
     theme_applied: bool,
     last_error: Option<String>,
     last_term_status: Instant,
-    inhibitor: crate::inhibit::SleepInhibitor,
-    _ipc_server: crate::ipc::IpcServer,
+    inhibitor: SleepInhibitor,
+    _ipc_server: IpcServer,
     ipc_rx: std::sync::mpsc::Receiver<String>,
 }
 
 impl VividexApp {
     pub fn new(initial_target: Option<String>, egui_ctx: egui::Context) -> Result<Self, String> {
-        let (ipc_server, ipc_rx) = crate::ipc::IpcServer::start(egui_ctx)?;
+        let wake_ctx = egui_ctx.clone();
+        let (ipc_server, ipc_rx) = IpcServer::start(Arc::new(move || {
+            wake_ctx.request_repaint();
+        }))?;
         let client = Arc::new(MpvClient::new()?);
         let render_ctx = Arc::new(Mutex::new(None));
         let repaint_flag = Arc::new(AtomicBool::new(false));
 
-        let settings = crate::config::load();
+        let settings = config::load();
         let key_map = [
             ("volume", "volume"),
             ("mute", "mute"),
@@ -92,20 +93,113 @@ impl VividexApp {
             theme_applied: false,
             last_error: None,
             last_term_status: Instant::now(),
-            inhibitor: crate::inhibit::SleepInhibitor::new(),
+            inhibitor: SleepInhibitor::new(),
             _ipc_server: ipc_server,
             ipc_rx,
         })
     }
 
-    pub fn is_subtitle_file(path: &Path) -> bool {
-        static SUB_EXTS: &[&str] = &[
-            "srt", "ass", "ssa", "sub", "vtt", "idx", "sup", "smi", "sami", "rt", "lrc",
-        ];
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| SUB_EXTS.contains(&ext.to_lowercase().as_str()))
-            .unwrap_or(false)
+    /// Executes a typed application command (shared by keyboard shortcuts, IPC, drops, and UI controls).
+    pub fn execute(&mut self, cmd: Command, ctx: &egui::Context) {
+        match cmd {
+            Command::Load(target) => {
+                self.load_media(target);
+                self.client.play();
+            }
+            Command::AddSubtitle(path) => self.load_subtitle(path),
+            Command::TogglePause => self.client.toggle_pause(),
+            Command::SeekBack { large } => {
+                let key = if large { "Shift+LEFT" } else { "LEFT" };
+                let _ = self.client.command(&["keypress", key]);
+            }
+            Command::SeekForward { large } => {
+                let key = if large { "Shift+RIGHT" } else { "RIGHT" };
+                let _ = self.client.command(&["keypress", key]);
+            }
+            Command::SeekStepBack => {
+                let _ = self.client.command(&["keypress", "UP"]);
+            }
+            Command::SeekStepForward => {
+                let _ = self.client.command(&["keypress", "DOWN"]);
+            }
+            Command::VolumeDown => {
+                let _ = self.client.command(&["keypress", "9"]);
+            }
+            Command::VolumeUp => {
+                let _ = self.client.command(&["keypress", "0"]);
+            }
+            Command::ToggleMute => {
+                let _ = self.client.command(&["keypress", "m"]);
+            }
+            Command::SpeedDown => {
+                let _ = self.client.command(&["keypress", "["]);
+            }
+            Command::SpeedUp => {
+                let _ = self.client.command(&["keypress", "]"]);
+            }
+            Command::SpeedReset => {
+                let _ = self.client.command(&["keypress", "BS"]);
+            }
+            Command::ToggleSubVisibility => {
+                let _ = self.client.command(&["keypress", "v"]);
+            }
+            Command::CycleSubTrack { reverse } => {
+                let key = if reverse { "Shift+J" } else { "j" };
+                let _ = self.client.command(&["keypress", key]);
+            }
+            Command::SubDelayDelta(delta) => {
+                let _ = self.client.command(&["add", "sub-delay", &delta.to_string()]);
+            }
+            Command::ResetSubDelay => {
+                let _ = self.client.command(&["set", "sub-delay", "0"]);
+                let _ = self.client.command(&["show-text", "Sub delay: 0 ms (Reset)", "2000"]);
+            }
+            Command::SubScaleDelta(delta) => {
+                let _ = self.client.command(&["add", "sub-scale", &delta.to_string()]);
+            }
+            Command::SubPosDelta(delta) => {
+                let _ = self.client.command(&["add", "sub-pos", &delta.to_string()]);
+            }
+            Command::CycleAudioTrack => {
+                let _ = self.client.command(&["keypress", "#"]);
+            }
+            Command::ToggleStatsOverlay { detailed } => {
+                let key = if detailed { "I" } else { "i" };
+                let _ = self.client.command(&["keypress", key]);
+            }
+            Command::CycleToneMapping => {
+                let _ = self.client.command(&["script-binding", "vividex_menu/cycle-tone-mapping"]);
+            }
+            Command::CycleAudioProfile => {
+                let _ = self.client.command(&["script-binding", "vividex_menu/cycle-audio-profile"]);
+            }
+            Command::SelectAudioProfile => {
+                let _ = self.client.command(&["script-binding", "vividex_menu/select-audio-profile"]);
+            }
+            Command::ZoomIn => {
+                let _ = self.client.command(&["script-binding", "vividex_menu/zoom-in"]);
+            }
+            Command::ZoomOut => {
+                let _ = self.client.command(&["script-binding", "vividex_menu/zoom-out"]);
+            }
+            Command::ZoomReset => {
+                let _ = self.client.command(&["script-binding", "vividex_menu/zoom-reset"]);
+            }
+            Command::ToggleFullscreen => self.toggle_fullscreen(),
+            Command::OpenFileDialog => self.open_file_dialog(),
+            Command::OpenSubtitleDialog => self.open_subtitle_dialog(),
+            Command::OpenUrlDialog => {
+                if !self.show_url_dialog {
+                    self.show_url_dialog = true;
+                    self.url_dialog_just_opened = true;
+                }
+            }
+            Command::Quit => {
+                self.client.clear_status_line();
+                let _ = self.client.command(&["write-watch-later-config"]);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
     }
 
     pub fn open_file_dialog(&mut self) {
@@ -195,177 +289,163 @@ impl VividexApp {
 
         // U: Open URL / stream dialog
         if ctx.input(|i| i.key_pressed(Key::U)) && !self.show_url_dialog {
-            self.show_url_dialog = true;
-            self.url_dialog_just_opened = true;
+            self.execute(Command::OpenUrlDialog, ctx);
         }
 
         // Space: Toggle Play/Pause
         if ctx.input(|i| i.key_pressed(Key::Space)) {
-            self.client.toggle_pause();
+            self.execute(Command::TogglePause, ctx);
         }
 
         // Left / Right arrow: Seek -5s / +5s (or -30s / +30s with Shift)
         if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
-            if ctx.input(|i| i.modifiers.shift) {
-                let _ = self.client.command(&["keypress", "Shift+LEFT"]);
-            } else {
-                let _ = self.client.command(&["keypress", "LEFT"]);
-            }
+            let large = ctx.input(|i| i.modifiers.shift);
+            self.execute(Command::SeekBack { large }, ctx);
         }
         if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
-            if ctx.input(|i| i.modifiers.shift) {
-                let _ = self.client.command(&["keypress", "Shift+RIGHT"]);
-            } else {
-                let _ = self.client.command(&["keypress", "RIGHT"]);
-            }
+            let large = ctx.input(|i| i.modifiers.shift);
+            self.execute(Command::SeekForward { large }, ctx);
         }
 
         // Up / Down arrow: Seek -60s / +60s
         if ctx.input(|i| i.key_pressed(Key::ArrowUp)) {
-            let _ = self.client.command(&["keypress", "UP"]);
+            self.execute(Command::SeekStepBack, ctx);
         }
         if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
-            let _ = self.client.command(&["keypress", "DOWN"]);
+            self.execute(Command::SeekStepForward, ctx);
         }
 
         // 9 / 0: Volume down / up
         if ctx.input(|i| i.key_pressed(Key::Num9)) {
-            let _ = self.client.command(&["keypress", "9"]);
+            self.execute(Command::VolumeDown, ctx);
         }
         if ctx.input(|i| i.key_pressed(Key::Num0)) {
-            let _ = self.client.command(&["keypress", "0"]);
+            self.execute(Command::VolumeUp, ctx);
         }
 
         // M: Mute toggle
         if ctx.input(|i| i.key_pressed(Key::M)) {
-            let _ = self.client.command(&["keypress", "m"]);
+            self.execute(Command::ToggleMute, ctx);
         }
 
         // [ / ]: Playback speed decrease / increase
         if ctx.input(|i| i.key_pressed(Key::OpenBracket)) {
-            let _ = self.client.command(&["keypress", "["]);
+            self.execute(Command::SpeedDown, ctx);
         }
         if ctx.input(|i| i.key_pressed(Key::CloseBracket)) {
-            let _ = self.client.command(&["keypress", "]"]);
+            self.execute(Command::SpeedUp, ctx);
         }
         if ctx.input(|i| i.key_pressed(Key::Backspace)) {
-            let _ = self.client.command(&["keypress", "BS"]);
+            self.execute(Command::SpeedReset, ctx);
         }
 
         // V: Cycle subtitle visibility
         if ctx.input(|i| i.key_pressed(Key::V)) {
-            let _ = self.client.command(&["keypress", "v"]);
+            self.execute(Command::ToggleSubVisibility, ctx);
         }
 
         // J: Cycle subtitle tracks
         if ctx.input(|i| i.key_pressed(Key::J)) {
-            if ctx.input(|i| i.modifiers.shift) {
-                let _ = self.client.command(&["keypress", "Shift+J"]);
-            } else {
-                let _ = self.client.command(&["keypress", "j"]);
-            }
+            let reverse = ctx.input(|i| i.modifiers.shift);
+            self.execute(Command::CycleSubTrack { reverse }, ctx);
         }
 
         // Ctrl+S or Alt+S: Open subtitle file dialog
         if (ctx.input(|i| i.modifiers.ctrl || i.modifiers.alt)) && ctx.input(|i| i.key_pressed(Key::S)) {
-            self.open_subtitle_dialog();
+            self.execute(Command::OpenSubtitleDialog, ctx);
         }
 
         // Z: Subtitle delay -100ms (Shift+Z: scale -10%, Ctrl+Z: reset delay)
         if ctx.input(|i| i.key_pressed(Key::Z)) {
-            if ctx.input(|i| i.modifiers.ctrl) {
-                let _ = self.client.command(&["set", "sub-delay", "0"]);
-                let _ = self.client.command(&["show-text", "Sub delay: 0 ms (Reset)", "2000"]);
+            let cmd = if ctx.input(|i| i.modifiers.ctrl) {
+                Command::ResetSubDelay
             } else if ctx.input(|i| i.modifiers.shift) {
-                let _ = self.client.command(&["add", "sub-scale", "-0.1"]);
+                Command::SubScaleDelta(-0.1)
             } else {
-                let _ = self.client.command(&["add", "sub-delay", "-0.1"]);
-            }
+                Command::SubDelayDelta(-0.1)
+            };
+            self.execute(cmd, ctx);
         }
 
         // X: Subtitle delay +100ms (Shift+X: scale +10%, Ctrl+X: reset delay)
         if ctx.input(|i| i.key_pressed(Key::X)) {
-            if ctx.input(|i| i.modifiers.ctrl) {
-                let _ = self.client.command(&["set", "sub-delay", "0"]);
-                let _ = self.client.command(&["show-text", "Sub delay: 0 ms (Reset)", "2000"]);
+            let cmd = if ctx.input(|i| i.modifiers.ctrl) {
+                Command::ResetSubDelay
             } else if ctx.input(|i| i.modifiers.shift) {
-                let _ = self.client.command(&["add", "sub-scale", "0.1"]);
+                Command::SubScaleDelta(0.1)
             } else {
-                let _ = self.client.command(&["add", "sub-delay", "0.1"]);
-            }
+                Command::SubDelayDelta(0.1)
+            };
+            self.execute(cmd, ctx);
         }
 
         // Alt+Up / Alt+Down: Move subtitles vertically (sub-pos)
         if ctx.input(|i| i.modifiers.alt && i.key_pressed(Key::ArrowUp)) {
-            let _ = self.client.command(&["add", "sub-pos", "-1"]);
+            self.execute(Command::SubPosDelta(-1), ctx);
         }
         if ctx.input(|i| i.modifiers.alt && i.key_pressed(Key::ArrowDown)) {
-            let _ = self.client.command(&["add", "sub-pos", "1"]);
+            self.execute(Command::SubPosDelta(1), ctx);
         }
 
         // B: Cycle audio tracks
         if ctx.input(|i| i.key_pressed(Key::B)) {
-            let _ = self.client.command(&["keypress", "#"]);
+            self.execute(Command::CycleAudioTrack, ctx);
         }
 
         // I: Toggle mpv stats overlay
         if ctx.input(|i| i.key_pressed(Key::I)) {
-            if ctx.input(|i| i.modifiers.shift) {
-                let _ = self.client.command(&["keypress", "I"]);
-            } else {
-                let _ = self.client.command(&["keypress", "i"]);
-            }
+            let detailed = ctx.input(|i| i.modifiers.shift);
+            self.execute(Command::ToggleStatsOverlay { detailed }, ctx);
         }
 
         // T: Cycle Tone-Mapping Curve (Off/Default -> Mobius -> Hable -> Reinhard -> BT.2446a)
         if ctx.input(|i| i.key_pressed(Key::T)) {
-            let _ = self.client.command(&["script-binding", "vividex_menu/cycle-tone-mapping"]);
+            self.execute(Command::CycleToneMapping, ctx);
         }
 
         // N or C: Cycle Cinema Audio Profiles (Pure -> Dialogue Boost -> Dynamic Normalizer -> JBL Cinema Impact)
         if ctx.input(|i| i.key_pressed(Key::N) || i.key_pressed(Key::C)) {
-            if ctx.input(|i| i.modifiers.shift) {
-                let _ = self.client.command(&["script-binding", "vividex_menu/select-audio-profile"]);
+            let cmd = if ctx.input(|i| i.modifiers.shift) {
+                Command::SelectAudioProfile
             } else {
-                let _ = self.client.command(&["script-binding", "vividex_menu/cycle-audio-profile"]);
-            }
+                Command::CycleAudioProfile
+            };
+            self.execute(cmd, ctx);
         }
 
         // F or F11: Fullscreen toggle
         if ctx.input(|i| i.key_pressed(Key::F11) || i.key_pressed(Key::F)) {
-            self.toggle_fullscreen();
+            self.execute(Command::ToggleFullscreen, ctx);
         }
 
         // Escape: Exit fullscreen if currently fullscreen
         if ctx.input(|i| i.key_pressed(Key::Escape)) && self.fullscreen {
-            self.toggle_fullscreen();
+            self.execute(Command::ToggleFullscreen, ctx);
         }
 
         // O: Open file dialog
         if ctx.input(|i| i.key_pressed(Key::O)) && !self.show_url_dialog {
-            self.open_file_dialog();
+            self.execute(Command::OpenFileDialog, ctx);
         }
 
         // E: QMPlay2 Zoom in (Crop letterbox black bars)
         if ctx.input(|i| i.key_pressed(Key::E)) {
-            let _ = self.client.command(&["script-binding", "vividex_menu/zoom-in"]);
+            self.execute(Command::ZoomIn, ctx);
         }
 
         // Q: QMPlay2 Zoom out (when Ctrl is not held)
         if ctx.input(|i| !i.modifiers.ctrl && i.key_pressed(Key::Q)) {
-            let _ = self.client.command(&["script-binding", "vividex_menu/zoom-out"]);
+            self.execute(Command::ZoomOut, ctx);
         }
 
         // R or Ctrl+0: Reset zoom to 100%
         if ctx.input(|i| i.key_pressed(Key::R) || (i.modifiers.ctrl && i.key_pressed(Key::Num0))) {
-            let _ = self.client.command(&["script-binding", "vividex_menu/zoom-reset"]);
+            self.execute(Command::ZoomReset, ctx);
         }
 
         // Ctrl+Q: Quit player
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Q)) {
-            self.client.clear_status_line();
-            let _ = self.client.command(&["write-watch-later-config"]);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.execute(Command::Quit, ctx);
         }
     }
 
@@ -390,32 +470,33 @@ impl VividexApp {
 
             let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             child_ui.vertical_centered(|ui| {
-                ui.add_space(center.y - 70.0);
+                ui.add_space(center.y - 44.0);
                 ui.label(
-                    egui::RichText::new("🌐  Connecting Stream...")
-                        .size(24.0)
+                    egui::RichText::new("CONNECTING STREAM")
+                        .size(16.0)
                         .strong()
-                        .color(Color32::from_rgb(96, 165, 250)),
+                        .extra_letter_spacing(1.5)
+                        .color(GraphiteTheme::INK),
                 );
                 ui.add_space(8.0);
                 ui.label(
-                    egui::RichText::new(format!("Fetching hardware-accelerated video from {}", domain))
-                        .size(13.5)
-                        .color(Color32::from_rgb(148, 163, 184)),
-                );
-                ui.add_space(14.0);
-                let spinner_time = ctx.input(|i| i.time);
-                let dots = match (spinner_time * 2.5) as u64 % 4 {
-                    0 => ".  ",
-                    1 => ".. ",
-                    2 => "...",
-                    _ => "   ",
-                };
-                ui.label(
-                    egui::RichText::new(format!("Loading stream{}", dots))
+                    egui::RichText::new(domain)
                         .size(12.5)
                         .monospace()
-                        .color(Color32::from_rgb(100, 116, 139)),
+                        .color(GraphiteTheme::BODY),
+                );
+                ui.add_space(12.0);
+                let spinner_time = ctx.input(|i| i.time);
+                let dots = match (spinner_time * 2.5) as u64 % 4 {
+                    0 => ".",
+                    1 => "..",
+                    2 => "...",
+                    _ => "",
+                };
+                ui.label(
+                    egui::RichText::new(format!("Buffering{}", dots))
+                        .size(12.0)
+                        .color(GraphiteTheme::MUTED),
                 );
             });
             ctx.request_repaint_after(Duration::from_millis(150));
@@ -425,130 +506,147 @@ impl VividexApp {
         let is_hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
 
         if is_hovering {
-            // Drag-over active target with cyan glow
-            let drop_box = rect.shrink(32.0);
-            ui.painter().rect_filled(drop_box, 16.0, Color32::from_rgba_unmultiplied(14, 165, 233, 28));
+            let drop_box = rect.shrink(28.0);
+            ui.painter()
+                .rect_filled(drop_box, GraphiteTheme::RADIUS_NONE, GraphiteTheme::SURFACE_SOFT);
             ui.painter().rect_stroke(
                 drop_box,
-                16.0,
-                Stroke::new(2.5, Color32::from_rgb(56, 189, 248)),
+                GraphiteTheme::RADIUS_NONE,
+                Stroke::new(1.0_f32, GraphiteTheme::INK),
+            );
+            GraphiteTheme::draw_accent_stripe(
+                ui.painter(),
+                Rect::from_min_size(drop_box.min, Vec2::new(drop_box.width(), 4.0)),
             );
 
             let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(drop_box));
             child_ui.vertical_centered(|ui| {
-                ui.add_space(drop_box.height() * 0.36);
+                ui.add_space(drop_box.height() * 0.43);
                 ui.label(
-                    egui::RichText::new("📥")
-                        .size(46.0)
-                        .color(Color32::from_rgb(56, 189, 248)),
-                );
-                ui.add_space(14.0);
-                ui.label(
-                    egui::RichText::new("Drop video or stream link to play immediately")
-                        .size(20.0)
+                    egui::RichText::new("DROP TO PLAY")
+                        .size(18.0)
                         .strong()
-                        .color(Color32::from_rgb(240, 249, 255)),
+                        .extra_letter_spacing(1.5)
+                        .color(GraphiteTheme::INK),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("Video file, subtitle, or stream shortcut.")
+                        .size(12.5)
+                        .color(GraphiteTheme::BODY),
                 );
             });
             return;
         }
 
-        // Clean Glassmorphic Hero Card
-        let card_size = Vec2::new(470.0, 236.0);
+        // Flat, sharp-edged surface card with hairline border & 4px tricolor top stripe
+        let card_size = Vec2::new(472.0, 240.0);
         let card_rect = Rect::from_center_size(center, card_size);
 
-        // Card background & subtle border
         ui.painter().rect_filled(
             card_rect,
-            16.0,
-            Color32::from_rgba_unmultiplied(14, 17, 26, 245),
+            GraphiteTheme::RADIUS_NONE,
+            GraphiteTheme::SURFACE_CARD,
         );
         ui.painter().rect_stroke(
             card_rect,
-            16.0,
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(59, 130, 246, 60)),
+            GraphiteTheme::RADIUS_NONE,
+            Stroke::new(1.0_f32, GraphiteTheme::HAIRLINE),
+        );
+        GraphiteTheme::draw_accent_stripe(
+            ui.painter(),
+            Rect::from_min_size(card_rect.min, Vec2::new(card_rect.width(), 4.0)),
         );
 
         let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(card_rect));
-        let mut btn_bottom = card_rect.min.y + 176.0;
+        let mut btn_bottom = card_rect.min.y + 186.0;
 
         child_ui.vertical_centered(|ui| {
-            // Emblem squircle at top
+            // Minimal geometric play mark inside a sharp square frame
             let icon_rect = Rect::from_center_size(
-                Pos2::new(center.x, card_rect.min.y + 42.0),
-                Vec2::new(44.0, 44.0),
+                Pos2::new(center.x, card_rect.min.y + 50.0),
+                Vec2::new(38.0, 38.0),
             );
-            ui.painter().rect_filled(icon_rect, 12.0, Color32::from_rgb(20, 26, 40));
+            ui.painter().rect_filled(
+                icon_rect,
+                GraphiteTheme::RADIUS_NONE,
+                GraphiteTheme::CANVAS,
+            );
             ui.painter().rect_stroke(
                 icon_rect,
-                12.0,
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(59, 130, 246, 140)),
+                GraphiteTheme::RADIUS_NONE,
+                Stroke::new(1.0_f32, GraphiteTheme::HAIRLINE),
             );
-            ui.painter().text(
-                icon_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "▶",
-                egui::FontId::proportional(19.0),
-                Color32::from_rgb(56, 189, 248),
-            );
+            let ic = icon_rect.center();
+            let tri = vec![
+                Pos2::new(ic.x - 4.5, ic.y - 6.5),
+                Pos2::new(ic.x - 4.5, ic.y + 6.5),
+                Pos2::new(ic.x + 6.5, ic.y),
+            ];
+            ui.painter().add(egui::Shape::convex_polygon(
+                tri,
+                GraphiteTheme::INK,
+                Stroke::NONE,
+            ));
 
-            // Balanced vertical gap between logo squircle and VIVIDEX title
-            ui.add_space(72.0);
+            ui.add_space(80.0);
 
-            // App branding
             ui.label(
-                egui::RichText::new("V I V I D E X")
-                    .size(19.0)
+                egui::RichText::new("VIVIDEX")
+                    .size(22.0)
                     .strong()
-                    .color(Color32::from_rgb(248, 250, 252)),
+                    .extra_letter_spacing(1.5)
+                    .color(GraphiteTheme::INK),
             );
-            ui.add_space(3.0);
+            ui.add_space(4.0);
             ui.label(
-                egui::RichText::new("Hardware-Accelerated Player")
-                    .size(12.0)
-                    .color(Color32::from_rgb(148, 163, 184)),
+                egui::RichText::new("Drop a file or choose a source.")
+                    .size(12.5)
+                    .color(GraphiteTheme::BODY),
             );
-            ui.add_space(16.0);
+            ui.add_space(20.0);
 
-            // Sleek CTA Buttons: Choose File & Stream URL
+            // Sharp 0px uppercase buttons per DESIGN.md (white-outlined primary + hairline secondary)
             ui.horizontal(|ui| {
-                ui.add_space(60.0);
+                let btn_w = 152.0;
+                let gap = 12.0;
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add_space((card_size.x - (btn_w * 2.0 + gap)) * 0.5 - gap);
 
                 let btn_file = egui::Button::new(
-                    egui::RichText::new("📂  Choose File")
-                        .size(13.0)
+                    egui::RichText::new("OPEN FILE")
+                        .size(12.5)
                         .strong()
-                        .color(Color32::WHITE),
+                        .extra_letter_spacing(1.5)
+                        .color(GraphiteTheme::INK),
                 )
-                .fill(Color32::from_rgb(37, 99, 235))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(59, 130, 246)))
-                .rounding(egui::Rounding::same(18.0))
-                .min_size(Vec2::new(150.0, 36.0));
+                .fill(GraphiteTheme::CANVAS)
+                .stroke(Stroke::new(1.0_f32, GraphiteTheme::INK))
+                .rounding(GraphiteTheme::RADIUS_NONE)
+                .min_size(Vec2::new(btn_w, 38.0));
 
-                let resp_file = ui.add(btn_file);
+                let resp_file = ui.add(btn_file).on_hover_cursor(egui::CursorIcon::PointingHand);
                 btn_bottom = resp_file.rect.max.y;
 
                 if resp_file.clicked() {
-                    self.open_file_dialog();
+                    self.execute(Command::OpenFileDialog, ctx);
                 }
 
-                ui.add_space(10.0);
-
                 let btn_url = egui::Button::new(
-                    egui::RichText::new("🌐  Stream URL")
-                        .size(13.0)
+                    egui::RichText::new("OPEN URL")
+                        .size(12.5)
                         .strong()
-                        .color(Color32::from_rgb(226, 232, 240)),
+                        .extra_letter_spacing(1.5)
+                        .color(GraphiteTheme::BODY_STRONG),
                 )
-                .fill(Color32::from_rgb(30, 41, 59))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(71, 85, 105)))
-                .rounding(egui::Rounding::same(18.0))
-                .min_size(Vec2::new(150.0, 36.0));
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::new(1.0_f32, GraphiteTheme::HAIRLINE))
+                .rounding(GraphiteTheme::RADIUS_NONE)
+                .min_size(Vec2::new(btn_w, 38.0));
 
-                let resp_url = ui.add(btn_url);
+                let resp_url = ui.add(btn_url).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if resp_url.clicked() {
-                    self.show_url_dialog = true;
-                    self.url_dialog_just_opened = true;
+                    self.execute(Command::OpenUrlDialog, ctx);
                 }
             });
         });
@@ -564,9 +662,9 @@ impl VividexApp {
 
         let font_badge = egui::FontId::proportional(10.5);
         let font_label = egui::FontId::proportional(11.0);
-        let color_key = Color32::from_rgb(226, 232, 240);
-        let color_label = Color32::from_rgb(148, 163, 184);
-        let color_bullet = Color32::from_rgb(71, 85, 105);
+        let color_key = GraphiteTheme::BODY_STRONG;
+        let color_label = GraphiteTheme::MUTED;
+        let color_bullet = GraphiteTheme::HAIRLINE;
 
         let painter = ui.painter();
 
@@ -620,8 +718,16 @@ impl VividexApp {
                 Pos2::new(cursor_x, row_y - 8.0),
                 Vec2::new(chip.badge_w, 17.0),
             );
-            painter.rect_filled(badge_rect, 4.0, Color32::from_rgb(28, 34, 48));
-            painter.rect_stroke(badge_rect, 4.0, Stroke::new(1.0, Color32::from_rgb(51, 65, 85)));
+            painter.rect_filled(
+                badge_rect,
+                GraphiteTheme::RADIUS_NONE,
+                GraphiteTheme::SURFACE_SOFT,
+            );
+            painter.rect_stroke(
+                badge_rect,
+                GraphiteTheme::RADIUS_NONE,
+                Stroke::new(1.0_f32, GraphiteTheme::HAIRLINE),
+            );
 
             // Key text
             painter.text(
@@ -665,7 +771,7 @@ impl VividexApp {
                 egui::Align2::CENTER_CENTER,
                 "Connecting stream…",
                 egui::FontId::proportional(13.0),
-                Color32::from_rgb(56, 189, 248),
+                GraphiteTheme::STRIPE_BLUE,
             );
         } else if let Some(ref err) = self.last_error {
             painter.text(
@@ -673,7 +779,7 @@ impl VividexApp {
                 egui::Align2::CENTER_CENTER,
                 err,
                 egui::FontId::proportional(12.5),
-                Color32::from_rgb(248, 113, 113),
+                GraphiteTheme::STRIPE_RED,
             );
         }
     }
@@ -689,9 +795,8 @@ impl eframe::App for VividexApp {
 
         // Handle incoming commands from secondary Vividex instances (single-instance playback)
         while let Ok(msg) = self.ipc_rx.try_recv() {
-            if let Some(target) = msg.strip_prefix("OPEN:") {
-                self.load_media(target.to_string());
-                self.client.play();
+            if let Some(cmd) = Command::from_ipc_message(&msg) {
+                self.execute(cmd, ctx);
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -828,12 +933,8 @@ impl eframe::App for VividexApp {
                                 }
                             }
                         }
-                    } else if Self::is_subtitle_file(&path) {
-                        if sub_path.is_none() {
-                            sub_path = Some(path);
-                        }
-                    } else if path.extension().and_then(|e| e.to_str()) == Some("txt")
-                        && self.state != PlaybackState::Idle
+                    } else if is_subtitle_file(&path)
+                        || is_txt_subtitle_drop(&path, self.state != PlaybackState::Idle)
                     {
                         if sub_path.is_none() {
                             sub_path = Some(path);
@@ -857,7 +958,7 @@ impl eframe::App for VividexApp {
                         "3000",
                     ]);
                 } else {
-                    self.load_subtitle(s_path);
+                    self.execute(Command::AddSubtitle(s_path), ctx);
                 }
             }
         }
@@ -1033,11 +1134,16 @@ impl eframe::App for VividexApp {
 
                     // Lazy initialization of MpvRenderContext on the OpenGL render thread
                     let mut guard = render_ctx_clone.lock().unwrap();
+                    #[allow(unsafe_code)]
                     if guard.is_none() {
+                        let wake_ctx = egui_ctx_clone.clone();
+                        let on_update = Arc::new(move || {
+                            wake_ctx.request_repaint();
+                        });
                         match unsafe {
                             MpvRenderContext::new(
                                 client_clone.raw_handle(),
-                                egui_ctx_clone.clone(),
+                                on_update,
                                 Arc::clone(&repaint_flag_clone),
                             )
                         } {
@@ -1051,6 +1157,7 @@ impl eframe::App for VividexApp {
                         }
                     }
 
+                    #[allow(unsafe_code)]
                     if !client_clone.get_idle_active() {
                         if let Some(ref render_ctx) = *guard {
                             let bound_fbo = unsafe { gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING) };
@@ -1109,53 +1216,59 @@ impl eframe::App for VividexApp {
                     );
                     ui.painter().rect_filled(
                         banner_rect,
-                        10.0,
-                        Color32::from_rgba_unmultiplied(15, 23, 42, 230),
+                        GraphiteTheme::RADIUS_NONE,
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 235),
                     );
                     ui.painter().rect_stroke(
                         banner_rect,
-                        10.0,
-                        Stroke::new(1.5, Color32::from_rgb(56, 189, 248)),
+                        GraphiteTheme::RADIUS_NONE,
+                        Stroke::new(1.0_f32, GraphiteTheme::INK),
                     );
                     ui.painter().text(
                         banner_rect.center(),
                         egui::Align2::CENTER_CENTER,
-                        "📥 Drop subtitle or video to load",
-                        egui::FontId::proportional(15.0),
-                        Color32::from_rgb(240, 249, 255),
+                        "DROP SUBTITLE OR VIDEO TO LOAD",
+                        egui::FontId::proportional(12.0),
+                        GraphiteTheme::INK,
                     );
                 }
             });
 
-        // Floating Modal: Stream Web Video Dialog
+        // Floating Modal: Open Stream URL Dialog (DESIGN.md sharp 0px + 4px accent stripe)
         if self.show_url_dialog {
             let mut should_close = false;
             let mut submit_url = None;
 
-            egui::Window::new("🌐 Stream Web Video")
+            egui::Window::new("OPEN STREAM")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .fixed_size(egui::vec2(460.0, 160.0))
+                .fixed_size(egui::vec2(452.0, 154.0))
                 .frame(
                     egui::Frame::window(&ctx.style())
-                        .fill(Color32::from_rgb(18, 22, 32))
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(59, 130, 246)))
-                        .rounding(10.0)
-                        .inner_margin(16.0),
+                        .fill(GraphiteTheme::CANVAS)
+                        .stroke(Stroke::new(1.0_f32, GraphiteTheme::HAIRLINE))
+                        .rounding(GraphiteTheme::RADIUS_NONE)
+                        .inner_margin(18.0),
                 )
                 .show(ctx, |ui| {
+                    let win_rect = ui.max_rect().expand(18.0);
+                    GraphiteTheme::draw_accent_stripe(
+                        ui.painter(),
+                        Rect::from_min_size(win_rect.min, Vec2::new(win_rect.width(), 4.0)),
+                    );
                     ui.vertical(|ui| {
                         ui.label(
-                            egui::RichText::new("Paste YouTube, Twitch, Vimeo, or direct video stream URL:")
-                                .size(13.0)
-                                .color(Color32::from_rgb(203, 213, 225)),
+                            egui::RichText::new("Paste a stream or direct video URL.")
+                                .size(12.5)
+                                .color(GraphiteTheme::BODY),
                         );
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
 
                         let text_edit = egui::TextEdit::singleline(&mut self.url_input)
-                            .hint_text("https://www.youtube.com/watch?v=...")
-                            .desired_width(428.0)
+                            .hint_text("https://...")
+                            .desired_width(416.0)
+                            .margin(egui::vec2(10.0, 8.0))
                             .font(egui::TextStyle::Monospace);
                         let response = ui.add(text_edit);
 
@@ -1166,18 +1279,22 @@ impl eframe::App for VividexApp {
 
                         ui.add_space(14.0);
 
-                        ui.horizontal(|ui| {
-                            let play_btn = ui.add(
-                                egui::Button::new(
-                                    egui::RichText::new("▶ Stream Video")
-                                        .size(13.0)
-                                        .color(Color32::WHITE)
-                                        .strong(),
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let play_btn = ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("OPEN")
+                                            .size(12.0)
+                                            .color(GraphiteTheme::INK)
+                                            .extra_letter_spacing(1.5)
+                                            .strong(),
+                                    )
+                                    .fill(GraphiteTheme::CANVAS)
+                                    .stroke(Stroke::new(1.0_f32, GraphiteTheme::INK))
+                                    .rounding(GraphiteTheme::RADIUS_NONE)
+                                    .min_size(egui::vec2(96.0, 34.0)),
                                 )
-                                .fill(Color32::from_rgb(37, 99, 235))
-                                .rounding(6.0)
-                                .min_size(egui::vec2(120.0, 32.0)),
-                            );
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
 
                             let enter_pressed = ui.input(|i| i.key_pressed(Key::Enter));
                             if play_btn.clicked() || enter_pressed {
@@ -1187,16 +1304,20 @@ impl eframe::App for VividexApp {
                                 }
                             }
 
-                            let cancel_btn = ui.add(
-                                egui::Button::new(
-                                    egui::RichText::new("Cancel")
-                                        .size(13.0)
-                                        .color(Color32::from_rgb(148, 163, 184)),
+                            let cancel_btn = ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("CANCEL")
+                                            .size(12.0)
+                                            .extra_letter_spacing(1.5)
+                                            .color(GraphiteTheme::BODY),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::new(1.0_f32, GraphiteTheme::HAIRLINE))
+                                    .rounding(GraphiteTheme::RADIUS_NONE)
+                                    .min_size(egui::vec2(92.0, 34.0)),
                                 )
-                                .fill(Color32::from_rgb(30, 41, 59))
-                                .rounding(6.0)
-                                .min_size(egui::vec2(80.0, 32.0)),
-                            );
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
 
                             let esc_pressed = ui.input(|i| i.key_pressed(Key::Escape));
                             if cancel_btn.clicked() || esc_pressed {
@@ -1225,7 +1346,7 @@ impl eframe::App for VividexApp {
             ("sub_scale", format!("{:.3}", self.client.get_property_f64("sub-scale").unwrap_or(1.0))),
             ("sub_pos", self.client.get_property_i64("sub-pos").unwrap_or(100).to_string()),
         ];
-        let _ = crate::config::save(&pairs);
+        let _ = config::save(&pairs);
 
         self.inhibitor.set_active(false);
         self.client.clear_status_line();

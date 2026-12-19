@@ -1,6 +1,6 @@
 //! OpenGL Render Context management for libmpv embedded in eframe Glow.
 
-use crate::mpv::ffi::*;
+use crate::ffi::*;
 use std::ffi::c_void;
 use std::os::raw::c_char;
 use std::ptr;
@@ -63,9 +63,11 @@ unsafe extern "C" fn get_proc_address_resolver(_ctx: *mut c_void, name: *const c
     ptr::null_mut()
 }
 
+pub type RenderWakeCallback = Arc<dyn Fn() + Send + Sync>;
+
 struct UpdateNotifier {
     needs_repaint: Arc<AtomicBool>,
-    egui_ctx: eframe::egui::Context,
+    on_update: RenderWakeCallback,
 }
 
 /// Trampoline called by libmpv when a new video frame is ready to render.
@@ -73,7 +75,7 @@ unsafe extern "C" fn on_mpv_render_update(cb_ctx: *mut c_void) {
     if !cb_ctx.is_null() {
         let notifier = &*(cb_ctx as *const UpdateNotifier);
         notifier.needs_repaint.store(true, Ordering::Release);
-        notifier.egui_ctx.request_repaint();
+        (notifier.on_update)();
     }
 }
 
@@ -92,7 +94,7 @@ impl MpvRenderContext {
     /// Must be invoked on the thread where the OpenGL context is current!
     pub unsafe fn new(
         mpv_handle: *mut mpv_handle,
-        egui_ctx: eframe::egui::Context,
+        on_update: RenderWakeCallback,
         repaint_flag: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let mut gl_params = mpv_opengl_init_params {
@@ -107,7 +109,7 @@ impl MpvRenderContext {
             },
             mpv_render_param {
                 type_: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
-                data: &mut gl_params as *mut _ as *mut c_void,
+                data: ptr::from_mut(&mut gl_params).cast::<c_void>(),
             },
             mpv_render_param {
                 type_: MPV_RENDER_PARAM_INVALID,
@@ -123,10 +125,10 @@ impl MpvRenderContext {
 
         let notifier = Box::new(UpdateNotifier {
             needs_repaint: Arc::clone(&repaint_flag),
-            egui_ctx,
+            on_update,
         });
 
-        let ctx_ptr = &*notifier as *const UpdateNotifier as *mut c_void;
+        let ctx_ptr = ptr::from_ref::<UpdateNotifier>(&*notifier) as *mut c_void;
         mpv_render_context_set_update_callback(render_ctx, Some(on_mpv_render_update), ctx_ptr);
 
         Ok(Self {
@@ -160,11 +162,11 @@ impl MpvRenderContext {
         let mut params = [
             mpv_render_param {
                 type_: MPV_RENDER_PARAM_OPENGL_FBO,
-                data: &mut gl_fbo as *mut _ as *mut c_void,
+                data: ptr::from_mut(&mut gl_fbo).cast::<c_void>(),
             },
             mpv_render_param {
                 type_: MPV_RENDER_PARAM_FLIP_Y,
-                data: &mut flip_y as *mut _ as *mut c_void,
+                data: ptr::from_mut(&mut flip_y).cast::<c_void>(),
             },
             mpv_render_param {
                 type_: MPV_RENDER_PARAM_INVALID,

@@ -1,0 +1,15 @@
+[package]
+name = "vividex-mpv"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "libmpv FFI bindings, playback client, and OpenGL render context for Vividex"
+
+[lints]
+workspace = true
+
+[dependencies]
+libc.workspace = true
+
+[build-dependencies]
+pkg-config.workspace = true

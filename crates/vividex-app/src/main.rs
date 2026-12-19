@@ -1,11 +1,8 @@
-mod config;
-mod inhibit;
-mod ipc;
-mod mpv;
 mod ui;
 
 use std::path::PathBuf;
 use ui::VividexApp;
+use vividex_core::{ipc, is_network_stream};
 
 fn main() -> eframe::Result<()> {
     // Enable Mesa OpenGL driver multithreading for maximum throughput
@@ -21,7 +18,7 @@ fn main() -> eframe::Result<()> {
 
     let initial_target = if args.len() > 1 {
         let arg = &args[1];
-        if crate::ui::app::is_network_stream(arg) {
+        if is_network_stream(arg) {
             Some(arg.clone())
         } else {
             let clean_arg = arg.strip_prefix("file://").unwrap_or(arg);

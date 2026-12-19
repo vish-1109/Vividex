@@ -1,0 +1,12 @@
+[package]
+name = "vividex-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Core commands, configuration, IPC, and OS integration for Vividex"
+
+[lints]
+workspace = true
+
+[dependencies]
+libc.workspace = true

@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Safe wrapper around mpv_handle for player commands, options, and property queries.
 
-use crate::mpv::ffi::*;
+use crate::ffi::*;
 use std::ffi::{c_void, CStr, CString};
 use std::io::{IsTerminal, Write};
 use std::ptr;
@@ -139,7 +139,7 @@ impl MpvClient {
         }
 
         // Deploy Vividex custom menu script containing Tone-Mapping, Cinema Audio Profiles, and Dolby Vision tools
-        let script_content = include_str!("../../scripts/vividex_menu.lua");
+        let script_content = include_str!("../../../scripts/vividex_menu.lua");
         let script_path = if let Ok(dir) = std::env::current_dir() {
             let p = dir.join("scripts/vividex_menu.lua");
             if p.exists() {
@@ -303,7 +303,7 @@ impl MpvClient {
                 self.handle,
                 c_name.as_ptr(),
                 MPV_FORMAT_FLAG,
-                &mut int_val as *mut _ as *mut c_void,
+                std::ptr::from_mut(&mut int_val).cast::<c_void>(),
             )
         };
         if res < 0 {
@@ -321,7 +321,7 @@ impl MpvClient {
                 self.handle,
                 c_name.as_ptr(),
                 MPV_FORMAT_FLAG,
-                &mut val as *mut _ as *mut c_void,
+                std::ptr::from_mut(&mut val).cast::<c_void>(),
             )
         };
         res >= 0 && val != 0
@@ -335,7 +335,7 @@ impl MpvClient {
                 self.handle,
                 c_name.as_ptr(),
                 MPV_FORMAT_DOUBLE,
-                &mut val as *mut _ as *mut c_void,
+                std::ptr::from_mut(&mut val).cast::<c_void>(),
             )
         };
         if res >= 0 {
@@ -365,7 +365,7 @@ impl MpvClient {
                 self.handle,
                 c_name.as_ptr(),
                 MPV_FORMAT_DOUBLE,
-                &mut float_val as *mut _ as *mut c_void,
+                std::ptr::from_mut(&mut float_val).cast::<c_void>(),
             )
         };
         if res < 0 {
@@ -449,7 +449,7 @@ impl MpvClient {
                 self.handle,
                 c_name.as_ptr(),
                 MPV_FORMAT_INT64,
-                &mut val as *mut _ as *mut c_void,
+                std::ptr::from_mut(&mut val).cast::<c_void>(),
             )
         };
         if res >= 0 {

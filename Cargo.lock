@@ -2841,9 +2841,24 @@ dependencies = [
  "egui",
  "egui_glow",
  "glow 0.16.0",
+ "rfd",
+ "vividex-core",
+ "vividex-mpv",
+]
+
+[[package]]
+name = "vividex-core"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "vividex-mpv"
+version = "0.1.0"
+dependencies = [
  "libc",
  "pkg-config",
- "rfd",
 ]
 
 [[package]]

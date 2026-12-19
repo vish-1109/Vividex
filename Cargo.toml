@@ -1,17 +1,44 @@
-[package]
-name = "vividex"
+[workspace]
+resolver = "2"
+members = [
+    "crates/vividex-core",
+    "crates/vividex-mpv",
+    "crates/vividex-app",
+]
+default-members = ["crates/vividex-app"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
 authors = ["Vividex Contributors"]
 description = "A lightweight, high-performance desktop media player"
 
-[dependencies]
+[workspace.dependencies]
+vividex-core = { path = "crates/vividex-core" }
+vividex-mpv = { path = "crates/vividex-mpv" }
 eframe = { version = "0.30", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
 egui = "0.30"
 egui_glow = "0.30"
 glow = "0.16"
 rfd = "0.15"
 libc = "0.2"
-
-[build-dependencies]
 pkg-config = "0.3"
+
+# Lint policy inspired by tobi/disktree: catch real defects at workspace level,
+# confine `unsafe` to `vividex-mpv` (libmpv FFI) and scoped OS interop modules.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_lifetimes = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Deliberate omissions:
+# module_name_repetitions - `command::Command` / `mpv::MpvClient` read cleanly.
+# missing_errors_doc / missing_panics_doc - app crates, not a public SDK.
+# must_use_candidate - noisy on small private UI/engine helpers.
+# cast_precision_loss / cast_possible_truncation / cast_sign_loss - bounded UI/pixel math.
+# too_many_lines - immediate-mode egui render methods are linear by design.

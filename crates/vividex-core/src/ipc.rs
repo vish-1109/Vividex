@@ -4,13 +4,15 @@
 //! instance is launched with a media target, it forwards the path to the
 //! primary instance and exits cleanly.
 
-use eframe::egui;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+
+pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
 pub fn socket_path() -> PathBuf {
     if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
@@ -19,6 +21,7 @@ pub fn socket_path() -> PathBuf {
             return p.join("vividex.sock");
         }
     }
+    #[allow(unsafe_code)]
     let uid = unsafe { libc::getuid() };
     std::env::temp_dir().join(format!("vividex_{}.sock", uid))
 }
@@ -57,7 +60,7 @@ pub struct IpcServer {
 
 impl IpcServer {
     /// Starts the IPC server on a specified path.
-    pub fn start_at(path: PathBuf, egui_ctx: Option<egui::Context>) -> Result<(Self, Receiver<String>), String> {
+    pub fn start_at(path: PathBuf, on_message: Option<WakeCallback>) -> Result<(Self, Receiver<String>), String> {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -84,8 +87,8 @@ impl IpcServer {
                             let trimmed = line.trim();
                             if !trimmed.is_empty() {
                                 let _ = tx.send(trimmed.to_string());
-                                if let Some(ref ctx) = egui_ctx {
-                                    ctx.request_repaint();
+                                if let Some(ref wake) = on_message {
+                                    wake();
                                 }
 
                                 let mut writer = &stream;
@@ -103,8 +106,8 @@ impl IpcServer {
     }
 
     /// Starts the single-instance IPC listener on the default user socket path.
-    pub fn start(egui_ctx: egui::Context) -> Result<(Self, Receiver<String>), String> {
-        Self::start_at(socket_path(), Some(egui_ctx))
+    pub fn start(on_message: WakeCallback) -> Result<(Self, Receiver<String>), String> {
+        Self::start_at(socket_path(), Some(on_message))
     }
 }
 

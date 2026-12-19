@@ -4,6 +4,8 @@
 //! 1. Call `org.freedesktop.ScreenSaver.Inhibit` on the session bus (blocks DPMS/idle lock on Niri, KDE, XFCE).
 //! 2. Call `org.freedesktop.login1.Manager.Inhibit("idle:sleep", ..., "block")` on the system bus (blocks systemd suspend).
 
+#![allow(unsafe_code)]
+
 use std::ffi::{c_void, CString};
 use std::os::raw::c_char;
 use std::sync::OnceLock;
@@ -146,10 +148,10 @@ where
     }
     for (c_s, (_, ty)) in c_strings.iter().zip(args.iter()) {
         let ptr = c_s.as_ptr();
-        (api.iter_append_basic)(&mut iter, *ty, &ptr as *const _ as *const c_void);
+        (api.iter_append_basic)(&mut iter, *ty, std::ptr::from_ref(&ptr).cast::<c_void>());
     }
     if let Some(cookie) = cookie_arg {
-        (api.iter_append_basic)(&mut iter, DBUS_TYPE_UINT32, &cookie as *const _ as *const c_void);
+        (api.iter_append_basic)(&mut iter, DBUS_TYPE_UINT32, std::ptr::from_ref(&cookie).cast::<c_void>());
     }
 
     let reply = (api.send_with_reply_and_block)(conn, msg, 250, &mut err);
@@ -214,7 +216,7 @@ impl SleepInhibitor {
                         None,
                         |a, it| {
                             if (a.iter_get_arg_type)(it) == DBUS_TYPE_UINT32 {
-                                (a.iter_get_basic)(it, &mut cookie as *mut _ as *mut c_void);
+                                (a.iter_get_basic)(it, std::ptr::from_mut(&mut cookie).cast::<c_void>());
                                 true
                             } else {
                                 false
@@ -248,7 +250,7 @@ impl SleepInhibitor {
                     None,
                     |a, it| {
                         if (a.iter_get_arg_type)(it) == DBUS_TYPE_UNIX_FD {
-                            (a.iter_get_basic)(it, &mut fd as *mut _ as *mut c_void);
+                            (a.iter_get_basic)(it, std::ptr::from_mut(&mut fd).cast::<c_void>());
                             fd >= 0
                         } else {
                             false
