@@ -105,6 +105,7 @@ impl MpvClient {
         client.set_option("load-scripts", "yes")?;
         client.set_option("load-stats-overlay", "yes")?;
         client.set_option("input-cursor", "yes")?;
+        client.set_option("cursor-autohide", "no")?; // egui owns cursor auto-hide; mpv's stalls vo=libmpv ~195ms per transition
         client.set_option("input-default-bindings", "yes")?;
         client.set_option(
             "script-opts",
@@ -680,5 +681,15 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         let _ = client.poll_events();
         assert_eq!(client.get_volume(), 50.0);
+    }
+
+    #[test]
+    fn test_mpv_cursor_autohide_disabled() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        assert_eq!(
+            client.get_property_string("cursor-autohide"),
+            Some("no".to_string()),
+            "cursor-autohide must be disabled under vo=libmpv (egui owns cursor auto-hide)"
+        );
     }
 }
