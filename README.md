@@ -56,7 +56,21 @@ Vividex pairs a pure-Rust `egui` interface — custom titlebar, bottombar OSC, m
 
 ## Installation
 
-### Prerequisites (Debian / Ubuntu / Linux Mint)
+### From a Release Archive (Recommended — No Rust Needed)
+
+Download `vividex-linux-x86_64.tar.gz` from the [Releases](https://github.com/vish-1109/Vividex/releases) page, then unpack and run the bundled installer:
+
+```bash
+tar -xzf vividex-linux-x86_64.tar.gz
+cd vividex-linux-x86_64
+./install.sh
+```
+
+This installs the binary, desktop entry, and icons under `~/.local` (no `sudo` required). Override the target prefix with `PREFIX=/path ./install.sh`.
+
+### From Source
+
+Prerequisites (Debian / Ubuntu / Linux Mint):
 
 ```bash
 sudo apt-get install -y libmpv-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev pkg-config
@@ -68,9 +82,7 @@ Install a current Rust toolchain:
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-### Install to User Space
-
-Run the included installer to build the release binary and install desktop entries and icons (no `sudo` required):
+Clone and run the installer (builds the release binary automatically):
 
 ```bash
 ./install.sh
@@ -79,7 +91,13 @@ Run the included installer to build the release binary and install desktop entri
 This installs:
 - Binary: `~/.local/bin/vividex`
 - Desktop entry: `~/.local/share/applications/vividex.desktop`
-- Icons: `~/.local/share/icons/hicolor/*/apps/vividex.png`
+- Icons: `~/.local/share/icons/hicolor/*/apps/vividex.png` and `scalable/apps/vividex.svg`
+
+To remove Vividex:
+
+```bash
+./uninstall.sh
+```
 
 ---
 

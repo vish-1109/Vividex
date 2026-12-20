@@ -22,9 +22,17 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Package archive and SHA256SUMS
+      - name: Package release archive and SHA256SUMS
         run: |
-          tar -czf vividex-linux-x86_64.tar.gz -C target/release vividex
+          STAGE="vividex-linux-x86_64"
+          mkdir -p "${STAGE}/assets"
+          cp target/release/vividex "${STAGE}/vividex"
+          cp install.sh uninstall.sh "${STAGE}/"
+          cp LICENSE README.md "${STAGE}/"
+          cp assets/vividex.desktop assets/vividex.png assets/vividex.svg "${STAGE}/assets/"
+          cp -r assets/icons "${STAGE}/assets/icons"
+          chmod +x "${STAGE}/vividex" "${STAGE}/install.sh" "${STAGE}/uninstall.sh"
+          tar -czf vividex-linux-x86_64.tar.gz "${STAGE}"
           sha256sum vividex-linux-x86_64.tar.gz > SHA256SUMS
 
       - name: Publish GitHub Release
