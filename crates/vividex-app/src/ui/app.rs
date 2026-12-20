@@ -551,8 +551,8 @@ impl VividexApp {
         let file_name = format!("vividex_{}.png", secs);
         let full_path = dir.join(&file_name);
         let path_str = full_path.to_string_lossy().to_string();
-        // `window` captures the exact active libmpv render output (tone-mapping, color EQ, subtitles) without egui chrome.
-        match self.client.command(&["screenshot-to-file", &path_str, "window"]) {
+        // `subtitles` captures exact native resolution with active tone-mapping, color EQ, and subtitles (no stretching or egui chrome).
+        match self.client.command(&["screenshot-to-file", &path_str, "subtitles"]) {
             Ok(()) => self.show_toast(format!("Saved: ~/Pictures/Vividex/{}", file_name), 2600),
             Err(e) => self.show_toast(format!("Screenshot failed: {}", e), 3000),
         }
