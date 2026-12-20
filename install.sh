@@ -73,6 +73,23 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "${ICONS_BASE}" >/dev/null 2>&1 || true
 fi
 
+# Warn if another vividex wins on PATH or BIN_DIR is missing from PATH
+case ":${PATH}:" in
+    *":${BIN_DIR}:"*)
+        resolved="$(command -v vividex || true)"
+        if [ -n "${resolved}" ] && [ "${resolved}" != "${BIN_DIR}/vividex" ]; then
+            echo ""
+            echo "Warning: '${resolved}' takes precedence over '${BIN_DIR}/vividex' on PATH."
+            echo "Put '${BIN_DIR}' earlier in your PATH so the installed build runs by default."
+        fi
+        ;;
+    *)
+        echo ""
+        echo "Warning: '${BIN_DIR}' is not in your PATH."
+        echo "Add this to your shell config: export PATH=\"${BIN_DIR}:\$PATH\""
+        ;;
+esac
+
 echo ""
 echo "=== Vividex Successfully Installed! ==="
 echo "You can now:"
