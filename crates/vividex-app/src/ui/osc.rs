@@ -3,9 +3,9 @@
 use crate::ui::theme::GraphiteTheme;
 use eframe::egui::{self, Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use vividex_core::profiles::{
-    format_time, recent_display_label, scale_from_zoom, ASPECT_RATIO_PRESETS, AUDIO_DELAY_PRESETS,
-    AUDIO_PROFILES, CONTRAST_RECOVERY_LEVELS, SPEED_PRESETS, STREAM_QUALITY_PRESETS,
-    SUB_DELAY_PRESETS, SUB_POS_PRESETS, SUB_SCALE_PRESETS, TONE_MAPPING_OPTIONS, ZOOM_PRESETS,
+    format_time, recent_display_label, scale_from_zoom, AUDIO_DELAY_PRESETS, AUDIO_PROFILES,
+    CONTRAST_RECOVERY_LEVELS, SPEED_PRESETS, STREAM_QUALITY_PRESETS, SUB_DELAY_PRESETS,
+    SUB_POS_PRESETS, SUB_SCALE_PRESETS, TONE_MAPPING_OPTIONS, ZOOM_PRESETS,
 };
 use vividex_core::Command;
 use vividex_mpv::TrackInfo;
@@ -1001,18 +1001,7 @@ pub fn draw_menu(ui: &mut egui::Ui, rect: Rect, state: &mut OscState, out: &mut 
                     out.commands.push(Command::CycleRepeatMode);
                 }
                 ui.add_space(8.0);
-                section_label(ui, "ASPECT RATIO");
-                ui.horizontal_wrapped(|ui| {
-                    for &(id, label) in ASPECT_RATIO_PRESETS {
-                        let active = state.aspect_ratio == id;
-                        if chip_btn(ui, label, active) {
-                            state.aspect_ratio = id.to_string();
-                            out.commands.push(Command::SetAspectRatio(id));
-                        }
-                    }
-                });
-                ui.add_space(8.0);
-                section_label(ui, "TONE-MAPPING (T)");
+                section_label(ui, "TONE-MAPPING (T · HDR ONLY)");
                 for opt in TONE_MAPPING_OPTIONS {
                     let active = state.current_tone_mapping == opt.id;
                     if menu_row(ui, opt.label, None, active) {
@@ -1021,7 +1010,7 @@ pub fn draw_menu(ui: &mut egui::Ui, rect: Rect, state: &mut OscState, out: &mut 
                     }
                 }
                 ui.add_space(8.0);
-                section_label(ui, "HDR CONTRAST RECOVERY");
+                section_label(ui, "HDR CONTRAST RECOVERY (HDR ONLY)");
                 ui.horizontal_wrapped(|ui| {
                     for lvl in CONTRAST_RECOVERY_LEVELS {
                         let active = (state.current_contrast_recovery - lvl.value).abs() < 0.05;

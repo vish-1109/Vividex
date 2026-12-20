@@ -550,7 +550,7 @@ fn draw_playback_tab(
     ui.add_space(4.0);
     sec_heading(ui, "PLAYBACK DEFAULTS");
     ui.add_space(2.0);
-    sec_heading(ui, "DEFAULT TONE-MAPPING  (T)");
+    sec_heading(ui, "DEFAULT TONE-MAPPING  (T · HDR ONLY)");
     ui.horizontal_wrapped(|ui| {
         for t in TONE_MAPPING_OPTIONS {
             let active = state.tone_mapping == t.id;
