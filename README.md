@@ -4,9 +4,9 @@
 
 # Vividex
 
-**A lightweight, hardware-accelerated desktop media player built with Rust and `libmpv`.**
+**Smooth playback. Full hardware acceleration. Built in Rust.**
 
-Pure-Rust `egui` interface — custom titlebar, bottombar OSC, track menus, stats overlay, toast notifications, and Settings modal — paired with the playback engine of `libmpv`. No Lua UI scripts required.
+Fast, lightweight, and distraction-free — built with a clean pure-Rust `egui` interface on top of `libmpv` so your movies, shows, and streams just play smoothly on any machine.
 
 [![Latest Release](https://img.shields.io/github/v/release/vish-1109/Vividex?style=flat-square&color=1c69d4)](https://github.com/vish-1109/Vividex/releases/latest)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-e22718?style=flat-square)](LICENSE)
