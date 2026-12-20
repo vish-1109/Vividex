@@ -107,3 +107,9 @@ Launch with a file or URL:
 - **`crates/vividex-app`**: `eframe` / `egui` Glow frontend — titlebar, OSC, track menus, stats overlay, toasts, Settings modal, and app icon branding.
 
 Vividex follows the XDG Base Directory specification for settings (`$XDG_CONFIG_HOME/vividex/settings.conf`), resume data (`$XDG_STATE_HOME/vividex/watch_later`), and recent files (`$XDG_STATE_HOME/vividex/recent.txt`).
+
+---
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-or-later`).
