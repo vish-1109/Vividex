@@ -15,6 +15,7 @@ use vividex_core::profiles::{
     recent_display_label, should_auto_loop_with_cutoff, should_skip_loop_filter, step_zoom,
     zoom_from_scale, TONE_MAPPING_OPTIONS,
 };
+use vividex_core::cli::CliOptions;
 use vividex_core::updater::{self, UpdateCheck};
 use vividex_core::{
     config, is_network_stream, is_subtitle_file, is_txt_subtitle_drop, Command, IpcServer,
@@ -68,7 +69,11 @@ pub struct VividexApp {
 }
 
 impl VividexApp {
-    pub fn new(initial_target: Option<String>, egui_ctx: egui::Context) -> Result<Self, String> {
+    pub fn new(
+        initial_target: Option<String>,
+        cli_opts: CliOptions,
+        egui_ctx: egui::Context,
+    ) -> Result<Self, String> {
         GraphiteTheme::apply(&egui_ctx);
         let wake_ctx = egui_ctx.clone();
         let (ipc_server, ipc_rx) = IpcServer::start(Arc::new(move || {
@@ -111,6 +116,7 @@ impl VividexApp {
         osc.current_audio_profile = settings.audio_profile.clone();
         osc.current_tone_mapping = settings.tone_mapping.clone();
         osc.recent_files = config::load_recent_files();
+        let initial_sub = cli_opts.sub_file.clone();
 
         let startup_rx = {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -123,7 +129,7 @@ impl VividexApp {
             rx
         };
 
-        let app = Self {
+        let mut app = Self {
             client,
             render_ctx,
             repaint_flag,
@@ -132,7 +138,7 @@ impl VividexApp {
             state: PlaybackState::Idle,
             mpv_paused: false,
             observed_title: None,
-            pending_subtitle: None,
+            pending_subtitle: initial_sub,
             fullscreen: false,
             maximized: false,
             last_title: "Vividex".to_string(),
@@ -154,6 +160,65 @@ impl VividexApp {
             update_rx: Some(startup_rx),
         };
         app.apply_settings_to_mpv();
+        // Apply per-launch CLI overrides on top of saved user settings
+        if cli_opts.no_resume {
+            let _ = app.client.set_property_string("resume-playback", "no");
+        }
+        if let Some(fs) = cli_opts.fullscreen {
+            let _ = app.client.set_property_bool("fullscreen", fs);
+        }
+        if let Some(ontop) = cli_opts.ontop {
+            app.osc.always_on_top = ontop;
+            let level = if ontop { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+            egui_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+        }
+        if let Some(paused) = cli_opts.paused {
+            let _ = app.client.set_property_bool("pause", paused);
+        }
+        if let Some(ref loop_val) = cli_opts.loop_file {
+            let _ = app.client.set_property_string("loop-file", loop_val);
+            app.osc.repeat_label = if loop_val == "no" { "Off".to_string() } else { "Loop file".to_string() };
+        }
+        if let Some(ref start) = cli_opts.start {
+            let _ = app.client.set_property_string("start", start);
+        }
+        if let Some(spd) = cli_opts.speed {
+            let _ = app.client.set_property_f64("speed", spd);
+            app.osc.speed = spd;
+        }
+        if let Some(vol) = cli_opts.volume {
+            app.client.set_volume(vol);
+            app.osc.volume = vol;
+        }
+        if let Some(mute) = cli_opts.mute {
+            app.client.set_mute(mute);
+            app.osc.muted = mute;
+        }
+        if let Some(ref sid) = cli_opts.sid {
+            let _ = app.client.set_property_string("sid", sid);
+        }
+        if let Some(ref aid) = cli_opts.aid {
+            let _ = app.client.set_property_string("aid", aid);
+        }
+        if let Some(ref tm) = cli_opts.tone_mapping {
+            let _ = app.client.set_property_string("tone-mapping", tm);
+            app.osc.current_tone_mapping = tm.clone();
+        }
+        if let Some(ref ap) = cli_opts.audio_profile {
+            app.apply_audio_profile(ap);
+        }
+        if let Some(ref hw) = cli_opts.hwdec {
+            let _ = app.client.set_property_string("hwdec", hw);
+        }
+        if let Some(ref fmt) = cli_opts.ytdl_format {
+            let _ = app.client.set_property_string("ytdl-format", fmt);
+            app.osc.current_ytdl_format = fmt.clone();
+        }
+        for (k, v) in &cli_opts.mpv_opts {
+            if let Err(e) = app.client.set_property_string(k, v) {
+                eprintln!("[Vividex] Failed applying --mpv-opt {}={}: {}", k, v, e);
+            }
+        }
         Ok(app)
     }
 
