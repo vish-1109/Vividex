@@ -3,6 +3,8 @@ pub mod config;
 pub mod inhibit;
 pub mod ipc;
 pub mod media;
+pub mod profiles;
+pub mod updater;
 
 pub use command::Command;
 pub use inhibit::SleepInhibitor;

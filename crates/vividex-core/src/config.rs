@@ -72,6 +72,37 @@ pub fn save(pairs: &[(&str, String)]) -> Result<(), String> {
     save_to(&settings_path(), pairs)
 }
 
+pub fn recent_files_path() -> PathBuf {
+    let base = std::env::var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+            PathBuf::from(home).join(".local/state")
+        });
+    base.join("vividex/recent.txt")
+}
+
+pub fn load_recent_files() -> Vec<String> {
+    let Ok(content) = fs::read_to_string(recent_files_path()) else {
+        return Vec::new();
+    };
+    content
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+pub fn save_recent_files(items: &[String]) -> Result<(), String> {
+    let path = recent_files_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let out = items.join("\n");
+    fs::write(path, out).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

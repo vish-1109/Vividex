@@ -19,33 +19,62 @@ pub enum Command {
     /// Adjust volume or mute state.
     VolumeDown,
     VolumeUp,
+    SetVolume(f64),
     ToggleMute,
+    /// Seek directly to an absolute timestamp (seconds).
+    SeekAbsolute { seconds: f64, exact: bool },
     /// Adjust playback speed.
     SpeedDown,
     SpeedUp,
     SpeedReset,
+    SetSpeed(f64),
     /// Subtitle controls.
     ToggleSubVisibility,
     CycleSubTrack { reverse: bool },
     SubDelayDelta(f64),
+    SetSubDelay(f64),
     ResetSubDelay,
     SubScaleDelta(f64),
+    SetSubScale(f64),
     SubPosDelta(i32),
-    /// Track selection and overlays.
+    SetSubPos(i64),
+    ToggleSubBox,
+    /// Audio delay & track selection.
+    SetAudioDelay(f64),
     CycleAudioTrack,
+    SetAudioTrack(i64),
+    SetSubTrack(Option<i64>),
     ToggleStatsOverlay { detailed: bool },
-    /// Vividex script actions (tone-mapping, audio profiles, zoom).
+    /// Color, audio, stream quality, aspect, repeat, and zoom actions.
     CycleToneMapping,
+    SetToneMapping(&'static str),
+    SetContrastRecovery(f64),
+    SetAspectRatio(&'static str),
+    SetColorEq {
+        brightness: i64,
+        contrast: i64,
+        saturation: i64,
+        gamma: i64,
+    },
+    ResetColorEq,
+    CycleRepeatMode,
+    TakeScreenshot,
+    ToggleAlwaysOnTop,
     CycleAudioProfile,
+    SetAudioProfile(&'static str),
     SelectAudioProfile,
+    SetStreamQuality(&'static str),
     ZoomIn,
     ZoomOut,
+    SetZoomScale(f64),
     ZoomReset,
     /// Window and app lifecycle.
     ToggleFullscreen,
     OpenFileDialog,
     OpenSubtitleDialog,
     OpenUrlDialog,
+    OpenSettings,
+    GoHome,
     Quit,
 }
 

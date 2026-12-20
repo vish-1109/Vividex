@@ -26,6 +26,49 @@ pub enum PropertyValue {
     Unavailable,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackInfo {
+    pub id: i64,
+    pub track_type: String,
+    pub title: Option<String>,
+    pub lang: Option<String>,
+    pub codec: Option<String>,
+    pub channels: Option<i64>,
+    pub selected: bool,
+    pub external: bool,
+}
+
+impl TrackInfo {
+    /// Human-readable single-line label for menus and toasts.
+    pub fn display_label(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(title) = self.title.as_deref().filter(|s| !s.trim().is_empty()) {
+            parts.push(title.trim().to_string());
+        }
+        if let Some(lang) = self.lang.as_deref().filter(|s| !s.trim().is_empty()) {
+            let lang_clean = lang.trim();
+            if parts.iter().all(|p| !p.eq_ignore_ascii_case(lang_clean)) {
+                parts.push(lang_clean.to_string());
+            }
+        }
+        if parts.is_empty() {
+            parts.push(format!("Track {}", self.id));
+        }
+        if let Some(codec) = self.codec.as_deref().filter(|s| !s.trim().is_empty()) {
+            parts.push(codec.trim().to_ascii_uppercase());
+        }
+        if self.track_type == "audio" {
+            if let Some(ch) = self.channels.filter(|&c| c > 0) {
+                parts.push(format!("{}ch", ch));
+            }
+        }
+        if self.external {
+            parts.push("EXT".to_string());
+        }
+        parts.join(" · ")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum MpvEvent {
     Shutdown,
@@ -38,8 +81,13 @@ pub enum MpvEvent {
 }
 
 impl MpvClient {
-    /// Creates and initializes a new mpv client configured with Vividex performance defaults.
+    /// Creates and initializes a new mpv client with Vividex's default `Auto` preset.
     pub fn new() -> Result<Self, String> {
+        Self::new_with_fbo("auto")
+    }
+
+    /// Creates and initializes a new mpv client using the requested OpenGL `fbo-format`.
+    pub fn new_with_fbo(fbo_format: &str) -> Result<Self, String> {
         let handle = unsafe { mpv_create() };
         if handle.is_null() {
             return Err("Failed to create mpv instance".to_string());
@@ -54,23 +102,23 @@ impl MpvClient {
             last_error_log: Mutex::new(None),
         };
 
-        // Configure Vividex performance defaults before initialization
+        // Configure Vividex cross-platform `Auto` defaults before initialization
         client.set_option("vo", "libmpv")?;
         client.set_option("gpu-api", "opengl")?;
         client.set_option("keep-open", "yes")?;
         client.set_option("idle", "yes")?;
+        client.set_option("hwdec", "auto-safe")?;
 
-        // Haswell performance optimizations verified in Phase 0.6
-        client.set_option("scale", "bilinear")?;
-        client.set_option("cscale", "bilinear")?;
-        client.set_option("dscale", "bilinear")?;
+        client.set_option("scale", "spline36")?;
+        client.set_option("cscale", "spline36")?;
+        client.set_option("dscale", "spline36")?;
         client.set_option("dither", "fruit")?;
         client.set_option("tone-mapping", "auto")?; // Default to untouched original colors; T cycles HDR curves
         client.set_option("hdr-compute-peak", "no")?;
         client.set_option("framedrop", "vo")?;
         client.set_option("ao", "pipewire,pulse,alsa")?;
         client.set_option("audio-client-name", "Vividex")?;
-        client.set_option("audio-channels", "stereo")?;
+        client.set_option("audio-channels", "auto-safe")?;
         client.set_option("audio-format", "float")?;
         client.set_option("audio-resample-filter-size", "32")?;
         client.set_option("audio-resample-cutoff", "0.99")?;
@@ -78,6 +126,8 @@ impl MpvClient {
         client.set_option("audio-pitch-correction", "yes")?;
         client.set_option("sub-auto", "fuzzy")?;
         client.set_option("sub-codepage", "auto")?;
+        client.set_option("screenshot-format", "png")?;
+        client.set_option("screenshot-tag-colorspace", "yes")?;
 
         // Online streaming & yt-dlp integration
         client.set_option("ytdl", "yes")?;
@@ -98,35 +148,44 @@ impl MpvClient {
         client.set_option("save-position-on-quit", "yes")?;
         client.set_option("write-filename-in-watch-later-config", "yes")?;
 
-        // Enable mpv native On-Screen Controller (OSC) with integrated window controls
+        // Disable mpv's Lua OSC and stats overlay; Vividex renders native egui equivalents.
         client.set_option("border", "no")?;
         client.set_option("title", "Vividex")?;
-        client.set_option("osc", "yes")?;
-        client.set_option("load-scripts", "yes")?;
-        client.set_option("load-stats-overlay", "yes")?;
+        client.set_option("osc", "no")?;
+        client.set_option("load-scripts", "yes")?; // Needed for built-in ytdl_hook
+        client.set_option("load-stats-overlay", "no")?;
+        client.set_option("osd-font", "Noto Sans")?;
+        client.set_option("osd-bold", "no")?;
+        client.set_option("osd-font-size", "28")?;
+        client.set_option("osd-color", "#FFFFFFFF")?;
+        client.set_option("osd-border-color", "#E6000000")?;
+        client.set_option("osd-border-size", "1.5")?;
+        client.set_option("osd-shadow-offset", "0")?;
+        client.set_option("osd-margin-y", "44")?;
+        client.set_option("osd-bar-h", "1.0")?;
+        client.set_option("osd-bar-w", "32")?;
+        client.set_option("osd-bar-border-size", "0")?;
+        client.set_option("osd-back-color", "#D9000000")?;
+        client.set_option("sub-font", "Noto Sans")?;
         client.set_option("input-cursor", "yes")?;
         client.set_option("cursor-autohide", "no")?; // egui owns cursor auto-hide; mpv's stalls vo=libmpv ~195ms per transition
         client.set_option("input-default-bindings", "yes")?;
-        client.set_option(
-            "script-opts",
-            "osc-layout=bottombar,osc-seekbarstyle=bar,osc-deadzonesize=0,osc-minmousemove=1,osc-windowcontrols=yes,osc-windowcontrols_title=${media-title},osc-boxalpha=80,osc-hidetimeout=1000,osc-fadeduration=250,osc-menu_mbtn_left_command=script-binding vividex_menu/menu; script-message-to osc osc-hide",
-        )?;
 
-        // Ultra-performance Haswell optimizations (Core i5-4670, HD 4600, 19GB RAM)
-        client.set_option("fbo-format", "rgb10_a2")?; // 10-bit color, 50% less memory bandwidth than 16-bit float
-        client.set_option("opengl-pbo", "yes")?;      // Asynchronous PBO DMA texture transfer for 4K video
-        client.set_option("linear-downscaling", "no")?; // Eliminate linear-light conversion shader pass
-        client.set_option("sigmoid-upscaling", "no")?;   // Eliminate sigmoidal shader pass
-        client.set_option("correct-downscaling", "no")?; // Eliminate texture sampling loop overhead
-        client.set_option("vd-lavc-threads", "4")?;   // Exactly match 4 Haswell physical cores (avoids starving audio thread)
-        client.set_option("vd-lavc-dr", "yes")?;      // Direct rendering (zero-copy decoder buffers)
-        client.set_option("vd-lavc-fast", "yes")?;    // Vectorized AVX2 SIMD acceleration in libavcodec
-        client.set_option("vd-lavc-skiploopfilter", "default")?; // Pristine deblocking for SDR/1080p; dynamic all on 4K 60fps
-        client.set_option("vd-lavc-framedrop", "nonref")?;      // Instant catch-up on non-reference frames if a burst exceeds frame deadline
-        client.set_option("demuxer-max-bytes", "1024M")?; // 1GB RAM read-ahead buffer (uses available 19GB RAM)
-        client.set_option("demuxer-readahead-secs", "60")?; // Pre-buffer 60 seconds ahead in RAM
-        client.set_option("demuxer-max-back-bytes", "150M")?; // Instant back-seeking cache
-        client.set_option("video-timing-offset", "0")?; // Non-blocking render presentation
+        // Balanced playback defaults (overridden live from Settings presets)
+        client.set_option("fbo-format", fbo_format)?;
+        client.set_option("opengl-pbo", "yes")?;
+        client.set_option("linear-downscaling", "no")?;
+        client.set_option("sigmoid-upscaling", "no")?;
+        client.set_option("correct-downscaling", "no")?;
+        client.set_option("vd-lavc-threads", "0")?;
+        client.set_option("vd-lavc-dr", "yes")?;
+        client.set_option("vd-lavc-fast", "yes")?;
+        client.set_option("vd-lavc-skiploopfilter", "default")?;
+        client.set_option("vd-lavc-framedrop", "nonref")?;
+        client.set_option("demuxer-max-bytes", "512M")?;
+        client.set_option("demuxer-readahead-secs", "60")?;
+        client.set_option("demuxer-max-back-bytes", "150M")?;
+        client.set_option("video-timing-offset", "0")?;
 
         // Enable IPC socket for test harness and automation (per-instance PID)
         let sock_name = format!("vividex_mpv_{}.sock", std::process::id());
@@ -138,39 +197,9 @@ impl MpvClient {
             let _ = client.set_option("input-ipc-server", sock_str);
         }
 
-        // Deploy Vividex custom menu script containing Tone-Mapping, Cinema Audio Profiles, and Dolby Vision tools
-        let script_content = include_str!("../../../scripts/vividex_menu.lua");
-        let script_path = if let Ok(dir) = std::env::current_dir() {
-            let p = dir.join("scripts/vividex_menu.lua");
-            if p.exists() {
-                Some(p)
-            } else {
-                let config_dir = std::env::var("XDG_CONFIG_HOME")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|_| {
-                        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-                        std::path::PathBuf::from(home).join(".config")
-                    })
-                    .join("vividex/scripts");
-                let _ = std::fs::create_dir_all(&config_dir);
-                let target = config_dir.join("vividex_menu.lua");
-                let _ = std::fs::write(&target, script_content);
-                Some(target)
-            }
-        } else {
-            None
-        };
-
         let res = unsafe { mpv_initialize(handle) };
         if res < 0 {
             return Err(format!("Failed to initialize mpv (code {})", res));
-        }
-
-        // Load Vividex custom menu script containing Tone-Mapping, Headphone Crossfeed, and Dolby Vision tools
-        if let Some(ref p) = script_path {
-            if let Some(path_str) = p.to_str() {
-                let _ = client.command(&["load-script", path_str]);
-            }
         }
 
         // Unbind mpv's internal double-click binding so that Vividex window management
@@ -192,15 +221,11 @@ impl MpvClient {
         let _ = client.command(&["keybind", "u", "script-message vividex-open-url"]);
         let _ = client.command(&["keybind", "U", "script-message vividex-open-url"]);
 
-        // Cinema Audio Enhancement Profile bindings
-        let _ = client.command(&["keybind", "n", "script-binding vividex_menu/cycle-audio-profile"]);
-        let _ = client.command(&["keybind", "Shift+N", "script-binding vividex_menu/select-audio-profile"]);
-        let _ = client.command(&["keybind", "c", "script-binding vividex_menu/cycle-audio-profile"]);
-
         let _ = client.observe_property("pause", MPV_FORMAT_FLAG);
         let _ = client.observe_property("idle-active", MPV_FORMAT_FLAG);
         let _ = client.observe_property("fullscreen", MPV_FORMAT_FLAG);
         let _ = client.observe_property("media-title", MPV_FORMAT_STRING);
+        let _ = client.observe_property("duration", MPV_FORMAT_DOUBLE);
 
         Ok(client)
     }
@@ -441,6 +466,35 @@ impl MpvClient {
         let _ = self.command(&["cycle", "audio"]);
     }
 
+    /// Queries mpv's active audio and subtitle tracks safely via scalar properties.
+    pub fn get_tracks(&self) -> Vec<TrackInfo> {
+        let count = self.get_property_i64("track-list/count").unwrap_or(0);
+        let mut tracks = Vec::new();
+        for i in 0..count {
+            let prefix = format!("track-list/{}", i);
+            let Some(track_type) = self.get_property_string(&format!("{}/type", prefix)) else {
+                continue;
+            };
+            if track_type != "audio" && track_type != "sub" {
+                continue;
+            }
+            let Some(id) = self.get_property_i64(&format!("{}/id", prefix)) else {
+                continue;
+            };
+            tracks.push(TrackInfo {
+                id,
+                track_type,
+                title: self.get_property_string(&format!("{}/title", prefix)),
+                lang: self.get_property_string(&format!("{}/lang", prefix)),
+                codec: self.get_property_string(&format!("{}/codec", prefix)),
+                channels: self.get_property_i64(&format!("{}/demux-channel-count", prefix)),
+                selected: self.get_property_bool(&format!("{}/selected", prefix)),
+                external: self.get_property_bool(&format!("{}/external", prefix)),
+            });
+        }
+        tracks
+    }
+
     pub fn get_property_i64(&self, name: &str) -> Option<i64> {
         let c_name = CString::new(name).ok()?;
         let mut val: i64 = 0;
@@ -665,8 +719,33 @@ mod tests {
     #[test]
     fn test_mpv_audio_options() {
         let client = MpvClient::new().expect("Failed to create mpv client");
-        assert_eq!(client.get_property_string("audio-channels"), Some("stereo".to_string()));
+        assert_eq!(client.get_property_string("audio-channels"), Some("auto-safe".to_string()));
         assert_eq!(client.get_property_string("audio-format"), Some("float".to_string()));
+    }
+
+    #[test]
+    fn test_mpv_auto_preset_defaults() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        assert_eq!(client.get_property_string("hwdec"), Some("auto-safe".to_string()));
+        assert_eq!(client.get_property_string("scale"), Some("spline36".to_string()));
+        assert_eq!(client.get_property_string("vd-lavc-threads"), Some("0".to_string()));
+        assert_eq!(client.get_property_string("fbo-format"), Some("auto".to_string()));
+        assert_eq!(client.get_property_string("demuxer-max-bytes"), Some("536870912".to_string()));
+    }
+
+    #[test]
+    fn test_mpv_all_fbo_formats_initialize() {
+        for fmt in ["auto", "rgb10_a2", "rgba16f"] {
+            let client = MpvClient::new_with_fbo(fmt);
+            assert!(client.is_ok(), "MpvClient::new_with_fbo('{}') failed: {:?}", fmt, client.err());
+        }
+    }
+
+    #[test]
+    fn test_mpv_screenshot_options() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        assert_eq!(client.get_property_string("screenshot-format"), Some("png".to_string()));
+        assert_eq!(client.get_property_string("screenshot-tag-colorspace"), Some("yes".to_string()));
     }
 
     #[test]
@@ -691,5 +770,65 @@ mod tests {
             Some("no".to_string()),
             "cursor-autohide must be disabled under vo=libmpv (egui owns cursor auto-hide)"
         );
+    }
+
+    #[test]
+    fn test_mpv_lua_osc_disabled() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        assert_eq!(
+            client.get_property_string("osc"),
+            Some("no".to_string()),
+            "mpv built-in Lua OSC must be disabled when native egui OSC is active"
+        );
+    }
+
+    #[test]
+    fn test_mpv_lua_stats_disabled() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        assert_eq!(
+            client.get_property_string("load-stats-overlay"),
+            Some("no".to_string()),
+            "mpv built-in Lua stats overlay must be disabled when native egui stats are active"
+        );
+    }
+
+    #[test]
+    fn test_mpv_osd_font_configured() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        assert_eq!(client.get_property_string("osd-font"), Some("Noto Sans".to_string()));
+        assert_eq!(client.get_property_string("sub-font"), Some("Noto Sans".to_string()));
+    }
+
+    #[test]
+    fn test_mpv_get_tracks_empty_when_idle() {
+        let client = MpvClient::new().expect("Failed to create mpv client");
+        assert!(client.get_tracks().is_empty());
+    }
+
+    #[test]
+    fn test_track_display_label() {
+        let audio = TrackInfo {
+            id: 1,
+            track_type: "audio".into(),
+            title: Some("Tamil Original".into()),
+            lang: Some("tam".into()),
+            codec: Some("eac3".into()),
+            channels: Some(6),
+            selected: true,
+            external: false,
+        };
+        assert_eq!(audio.display_label(), "Tamil Original · tam · EAC3 · 6ch");
+
+        let sub = TrackInfo {
+            id: 2,
+            track_type: "sub".into(),
+            title: None,
+            lang: None,
+            codec: Some("subrip".into()),
+            channels: None,
+            selected: false,
+            external: true,
+        };
+        assert_eq!(sub.display_label(), "Track 2 · SUBRIP · EXT");
     }
 }

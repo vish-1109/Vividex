@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Hairline border layer -->
+  <rect x="0" y="0" width="512" height="512" fill="#3c3c3c"/>
+  <!-- Flat dark graphite inner tile -->
+  <rect x="10" y="10" width="492" height="492" fill="#1a1a1a"/>
+  <!-- Seamless 2/3 blue + 1/3 red top accent stripe -->
+  <rect x="0" y="0" width="341" height="28" fill="#1c69d4"/>
+  <rect x="341" y="0" width="171" height="28" fill="#e22718"/>
+  <!-- Centered pure white play triangle (optically shifted right slightly) -->
+  <polygon points="192,166 192,346 346,256" fill="#ffffff"/>
+</svg>
