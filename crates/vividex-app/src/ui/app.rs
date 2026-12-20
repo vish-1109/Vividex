@@ -1620,16 +1620,6 @@ impl eframe::App for VividexApp {
                     }
                 }
 
-                // Scroll wheel adjusts volume by 1% per notch (native mpv binding)
-                let scroll_y = ctx.input(|i| i.raw_scroll_delta.y);
-                if scroll_y > 4.0 {
-                    let _ = self.client.command(&["keypress", "WHEEL_UP"]);
-                    self.osc.volume = self.client.get_volume();
-                } else if scroll_y < -4.0 {
-                    let _ = self.client.command(&["keypress", "WHEEL_DOWN"]);
-                    self.osc.volume = self.client.get_volume();
-                }
-
                 // Track pointer activity for OSC & cursor auto-hide (1000ms hold, 250ms fade)
                 let pointer_active = ctx.input(|i| {
                     i.pointer.delta() != Vec2::ZERO
@@ -1822,15 +1812,27 @@ impl eframe::App for VividexApp {
                         self.last_mouse_activity = Instant::now();
                     }
 
-                    // Double-click on video toggles fullscreen; right-click toggles play/pause
-                    if !deferred_osc_output.pointer_over_ui && response.double_clicked() {
-                        deferred_osc_output.commands.push(Command::ToggleFullscreen);
-                    }
-                    if !deferred_osc_output.pointer_over_ui && response.clicked() && self.osc.menu_open {
-                        self.osc.menu_open = false;
-                    }
-                    if !deferred_osc_output.pointer_over_ui && response.secondary_clicked() {
-                        deferred_osc_output.commands.push(Command::TogglePause);
+                    // Double-click, right-click, and scroll wheel act on the video surface only
+                    // (never when hovering titlebar, bottombar, OSC menu, stats, or open modals).
+                    let modal_open = self.settings.open || self.show_url_dialog;
+                    if !deferred_osc_output.pointer_over_ui && !modal_open {
+                        let scroll_y = ctx.input(|i| i.raw_scroll_delta.y);
+                        if scroll_y > 4.0 {
+                            let _ = self.client.command(&["keypress", "WHEEL_UP"]);
+                            self.osc.volume = self.client.get_volume();
+                        } else if scroll_y < -4.0 {
+                            let _ = self.client.command(&["keypress", "WHEEL_DOWN"]);
+                            self.osc.volume = self.client.get_volume();
+                        }
+                        if response.double_clicked() {
+                            deferred_osc_output.commands.push(Command::ToggleFullscreen);
+                        }
+                        if response.clicked() && self.osc.menu_open {
+                            self.osc.menu_open = false;
+                        }
+                        if response.secondary_clicked() {
+                            deferred_osc_output.commands.push(Command::TogglePause);
+                        }
                     }
                 } else {
                     osc::draw_titlebar(

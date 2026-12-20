@@ -53,37 +53,37 @@ pub const AUDIO_PROFILES: &[AudioProfile] = &[
         id: "bs2b_weak",
         label: "BS2B Weak (Subtle crossfeed)",
         short_name: "BS2B Weak",
-        filter: "lavfi=[bs2b=fcut=700:feed=45]",
+        filter: "lavfi=[aformat=channel_layouts=stereo,bs2b=fcut=700:feed=45]",
     },
     AudioProfile {
         id: "bs2b_strong",
         label: "BS2B Strong (Warm crossfeed)",
         short_name: "BS2B Strong",
-        filter: "lavfi=[bs2b=fcut=650:feed=95]",
+        filter: "lavfi=[aformat=channel_layouts=stereo,bs2b=fcut=650:feed=120]",
     },
     AudioProfile {
         id: "realistic_surround",
         label: "Realistic Surround (Crossfeed + Stage)",
         short_name: "Realistic Surround",
-        filter: "lavfi=[crossfeed=strength=0.45:range=0.7:slope=0.5,extrastereo=m=1.2]",
+        filter: "lavfi=[aformat=channel_layouts=stereo,crossfeed=strength=0.65:range=0.85:slope=0.45:level_in=0.85,extrastereo=m=1.65]",
     },
     AudioProfile {
         id: "out_of_head",
         label: "Out of Head (Spatial depth)",
         short_name: "Out of Head",
-        filter: "lavfi=[haas=side_gain=1.15,bs2b=fcut=700:feed=45]",
+        filter: "lavfi=[aformat=channel_layouts=stereo,haas=level_in=0.85:side_gain=1.6:left_delay=8.0:right_delay=12.0,bs2b=fcut=700:feed=60]",
     },
     AudioProfile {
         id: "surround_1",
         label: "Surround 1 (Wide stage)",
         short_name: "Surround 1",
-        filter: "lavfi=[extrastereo=m=1.45,bs2b=fcut=650:feed=60]",
+        filter: "lavfi=[aformat=channel_layouts=stereo,extrastereo=m=2.0,haas=level_in=0.85:side_gain=1.4:left_delay=4.5:right_delay=7.0,bs2b=fcut=650:feed=75]",
     },
     AudioProfile {
         id: "surround_2",
         label: "Surround 2 (Theater wide)",
         short_name: "Surround 2",
-        filter: "lavfi=[extrastereo=m=1.8,haas=side_gain=1.25]",
+        filter: "lavfi=[aformat=channel_layouts=stereo,extrastereo=m=2.5,haas=level_in=0.8:side_gain=1.9:left_delay=11.0:right_delay=16.5]",
     },
 ];
 
