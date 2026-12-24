@@ -603,7 +603,9 @@ impl VividexApp {
         if self.state == PlaybackState::Idle {
             return;
         }
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_else(|_| ".".into());
         let dir = PathBuf::from(home).join("Pictures/Vividex");
         if let Err(e) = std::fs::create_dir_all(&dir) {
             self.show_toast(format!("Screenshot failed: {}", e), 3000);
@@ -2007,7 +2009,7 @@ impl eframe::App for VividexApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             if let Some(url) = s_out.open_url {
-                let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                open_url_in_browser(&url);
             }
             if s_out.go_home {
                 self.go_home();
@@ -2187,5 +2189,22 @@ impl eframe::App for VividexApp {
             *guard = None;
         }
         self.client.stop();
+    }
+}
+
+fn open_url_in_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
 }

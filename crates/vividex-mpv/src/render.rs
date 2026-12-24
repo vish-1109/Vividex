@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 // Type signature for dynamic lookup of eglGetProcAddress / glXGetProcAddress
+#[cfg(unix)]
 type GetProcAddressFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
 
 /// Universal OpenGL function pointer resolver for Linux (EGL, GLX) and Windows (WGL).
+#[cfg(unix)]
 unsafe extern "C" fn get_proc_address_resolver(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
     if name.is_null() {
         return ptr::null_mut();
@@ -60,6 +62,30 @@ unsafe extern "C" fn get_proc_address_resolver(_ctx: *mut c_void, name: *const c
         return addr;
     }
 
+    ptr::null_mut()
+}
+
+/// Windows WGL OpenGL function pointer resolver (`opengl32.dll`).
+#[cfg(target_os = "windows")]
+unsafe extern "C" fn get_proc_address_resolver(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    if name.is_null() {
+        return ptr::null_mut();
+    }
+    extern "system" {
+        fn wglGetProcAddress(lpsz_proc: *const c_char) -> *mut c_void;
+        fn GetModuleHandleA(lp_module_name: *const c_char) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
+    }
+    let addr = wglGetProcAddress(name);
+    // OpenGL 1.1 core symbols return NULL or sentinel values (1, 2, 3, -1) from wglGetProcAddress
+    let val = addr as isize;
+    if val != 0 && val != 1 && val != 2 && val != 3 && val != -1 {
+        return addr;
+    }
+    let opengl = GetModuleHandleA(b"opengl32.dll\0".as_ptr() as *const c_char);
+    if !opengl.is_null() {
+        return GetProcAddress(opengl, name);
+    }
     ptr::null_mut()
 }
 

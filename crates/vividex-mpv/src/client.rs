@@ -134,6 +134,15 @@ impl MpvClient {
         client.set_option("ytdl-format", "bestvideo[height<=?1080]+bestaudio/best")?;
 
         // Automatic resume playback (save position, audio track, and subtitle state on quit)
+        #[cfg(target_os = "windows")]
+        let state_dir = std::env::var("LOCALAPPDATA")
+            .or_else(|_| std::env::var("APPDATA"))
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from("."))
+            .join("Vividex")
+            .join("watch_later");
+        #[cfg(not(target_os = "windows"))]
         let state_dir = std::env::var("XDG_STATE_HOME")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| {
@@ -187,14 +196,22 @@ impl MpvClient {
         client.set_option("demuxer-max-back-bytes", "150M")?;
         client.set_option("video-timing-offset", "0")?;
 
-        // Enable IPC socket for test harness and automation (per-instance PID)
-        let sock_name = format!("vividex_mpv_{}.sock", std::process::id());
-        let sock_path = std::env::var("XDG_RUNTIME_DIR")
-            .map(|r| std::path::PathBuf::from(r).join(&sock_name))
-            .unwrap_or_else(|_| std::env::temp_dir().join(&sock_name));
-        let _ = std::fs::remove_file(&sock_path);
-        if let Some(sock_str) = sock_path.to_str() {
-            let _ = client.set_option("input-ipc-server", sock_str);
+        // Enable IPC socket / named pipe for test harness and automation (per-instance PID)
+        #[cfg(target_os = "windows")]
+        {
+            let pipe = format!(r"\\.\pipe\vividex_mpv_{}", std::process::id());
+            let _ = client.set_option("input-ipc-server", &pipe);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let sock_name = format!("vividex_mpv_{}.sock", std::process::id());
+            let sock_path = std::env::var("XDG_RUNTIME_DIR")
+                .map(|r| std::path::PathBuf::from(r).join(&sock_name))
+                .unwrap_or_else(|_| std::env::temp_dir().join(&sock_name));
+            let _ = std::fs::remove_file(&sock_path);
+            if let Some(sock_str) = sock_path.to_str() {
+                let _ = client.set_option("input-ipc-server", sock_str);
+            }
         }
 
         let res = unsafe { mpv_initialize(handle) };

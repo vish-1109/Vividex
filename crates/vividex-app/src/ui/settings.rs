@@ -72,6 +72,15 @@ pub struct SettingsState {
 
 impl Default for SettingsState {
     fn default() -> Self {
+        #[cfg(target_os = "windows")]
+        let watch_later = std::env::var("LOCALAPPDATA")
+            .or_else(|_| std::env::var("APPDATA"))
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from("."))
+            .join("Vividex")
+            .join("watch_later");
+        #[cfg(not(target_os = "windows"))]
         let watch_later = std::env::var("XDG_STATE_HOME")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| {

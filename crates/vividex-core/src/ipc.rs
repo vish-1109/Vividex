@@ -1,19 +1,26 @@
-//! Single-instance IPC handling via Unix domain sockets.
+//! Single-instance IPC handling (Unix domain sockets on Unix; stubbed on non-Unix until named pipes land).
 //!
 //! Ensures only one Vividex window is open at a time. When a secondary
 //! instance is launched with a media target, it forwards the path to the
 //! primary instance and exits cleanly.
 
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+#[cfg(unix)]
+use std::sync::mpsc::channel;
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
+#[cfg(unix)]
 use std::thread;
+#[cfg(unix)]
 use std::time::Duration;
 
 pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
+#[cfg(unix)]
 pub fn socket_path() -> PathBuf {
     if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
         let p = PathBuf::from(runtime_dir);
@@ -26,8 +33,14 @@ pub fn socket_path() -> PathBuf {
     std::env::temp_dir().join(format!("vividex_{}.sock", uid))
 }
 
+#[cfg(not(unix))]
+pub fn socket_path() -> PathBuf {
+    std::env::temp_dir().join("vividex.sock")
+}
+
 /// Attempts to forward the media target to an existing running Vividex instance.
 /// Returns `true` if connected and message was acknowledged, `false` otherwise.
+#[cfg(unix)]
 pub fn forward_to(path: &Path, target: Option<&str>) -> bool {
     let Ok(mut stream) = UnixStream::connect(path) else {
         return false;
@@ -50,14 +63,24 @@ pub fn forward_to(path: &Path, target: Option<&str>) -> bool {
     reader.read_line(&mut ack).is_ok() && ack.trim() == "ACK"
 }
 
+#[cfg(not(unix))]
+pub fn forward_to(_path: &Path, _target: Option<&str>) -> bool {
+    false
+}
+
 pub fn forward_to_running_instance(target: Option<&str>) -> bool {
     forward_to(&socket_path(), target)
 }
 
+#[cfg(unix)]
 pub struct IpcServer {
     socket_path: PathBuf,
 }
 
+#[cfg(not(unix))]
+pub struct IpcServer;
+
+#[cfg(unix)]
 impl IpcServer {
     /// Starts the IPC server on a specified path.
     pub fn start_at(path: PathBuf, on_message: Option<WakeCallback>) -> Result<(Self, Receiver<String>), String> {
@@ -111,13 +134,27 @@ impl IpcServer {
     }
 }
 
+#[cfg(unix)]
 impl Drop for IpcServer {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.socket_path);
     }
 }
 
-#[cfg(test)]
+#[cfg(not(unix))]
+impl IpcServer {
+    /// Placeholder until Windows named-pipe IPC is implemented on `vividex-windows`.
+    pub fn start_at(_path: PathBuf, _on_message: Option<WakeCallback>) -> Result<(Self, Receiver<String>), String> {
+        let (_tx, rx) = std::sync::mpsc::channel::<String>();
+        Ok((Self, rx))
+    }
+
+    pub fn start(on_message: WakeCallback) -> Result<(Self, Receiver<String>), String> {
+        Self::start_at(socket_path(), Some(on_message))
+    }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

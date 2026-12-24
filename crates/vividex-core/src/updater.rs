@@ -188,6 +188,13 @@ pub fn is_dev_binary_path(exe: &Path) -> bool {
 }
 
 /// Downloads, SHA-256 verifies, extracts, and atomically replaces the installed `vividex` binary.
+#[cfg(not(unix))]
+pub fn download_and_install(_release: &ReleaseInfo) -> Result<String, String> {
+    Err("In-app updates are not implemented on Windows yet — download the latest release from GitHub.".to_string())
+}
+
+/// Downloads, SHA-256 verifies, extracts, and atomically replaces the installed `vividex` binary.
+#[cfg(unix)]
 pub fn download_and_install(release: &ReleaseInfo) -> Result<String, String> {
     if !is_trusted_download_url(&release.asset_url) || !is_trusted_download_url(&release.checksums_url) {
         return Err("Untrusted release download URL rejected".to_string());
@@ -269,6 +276,7 @@ pub fn download_and_install(release: &ReleaseInfo) -> Result<String, String> {
     result
 }
 
+#[cfg(unix)]
 fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
     let status = ProcessCommand::new("curl")
         .args([
@@ -294,6 +302,7 @@ fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn compute_sha256(path: &Path) -> Result<String, String> {
     let output = ProcessCommand::new("sha256sum")
         .arg(path)
@@ -311,6 +320,7 @@ fn compute_sha256(path: &Path) -> Result<String, String> {
     Ok(hash.to_ascii_lowercase())
 }
 
+#[cfg(unix)]
 fn find_binary(dir: &Path, name: &str) -> Option<PathBuf> {
     let direct = dir.join(name);
     if direct.is_file() {
